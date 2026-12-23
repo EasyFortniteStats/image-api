@@ -32,31 +32,52 @@ public class AccountImageController(
     };
 
     [HttpPost]
-    public async Task<IActionResult> Post(Locker locker, [FromQuery] bool? lossless, CancellationToken cancellationToken)
+    public async Task<IActionResult> Post(Locker locker, [FromQuery] bool? lossless,
+        [FromQuery] bool preview, CancellationToken cancellationToken)
     {
         logger.LogInformation(
             "Locker image request received | Name = {PlayerName} | Locale = {Locale} | Items = {Items}",
             locker.PlayerName, locker.Locale, locker.Items.Length);
 
-        using (await namedLock.LockAsync($"locker_{locker.RequestId}", cancellationToken).ConfigureAwait(false))
-        {
-            await GenerateItemCards(locker, cancellationToken);
-        }
+        if (locker.Items.Length == 0) return BadRequest();
 
+        // Keep a page slot available while a large export is in progress.
+        var full = preview || locker.Items.Length > 500;
+        var slot = full ? "locker:export" : "locker:page";
         using (locker)
+        using (await namedLock.LockAsync(slot, cancellationToken).ConfigureAwait(false))
         {
-            using var lockerBitmap = await GenerateImage(locker);
+            using var lockerBitmap = await GenerateImage(locker, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // Determine the quality of the image based on quality mapping and locker.Items.Length
-            var quality = lossless == true
+            // Only regular locker pages use item-count-based compression.
+            var quality = full || lossless == true
                 ? 100
-                : QualityMapping.FirstOrDefault(x => locker.Items.Length <= x.Count).Quality;
+                : QualityMapping.First(x => locker.Items.Length <= x.Count).Quality;
             var data = lockerBitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
-            return File(data.AsStream(true), "image/jpeg");
+            if (!preview) return File(data.AsStream(true), "image/jpeg");
+
+            // Send both sizes from one render without buffering another copy of the full JPEG.
+            using var parts = new MultipartContent("mixed");
+            parts.Add(JpegPart(data));
+            var scale = Math.Min(1f, 1600f / Math.Max(lockerBitmap.Width, lockerBitmap.Height));
+            using var thumbnail = lockerBitmap.Resize(new SKImageInfo(
+                (int)(lockerBitmap.Width * scale), (int)(lockerBitmap.Height * scale)), SKFilterQuality.Medium);
+            parts.Add(JpegPart(thumbnail.Encode(SKEncodedImageFormat.Jpeg, 85)));
+            Response.ContentType = parts.Headers.ContentType!.ToString();
+            await parts.CopyToAsync(Response.Body, cancellationToken);
+            return new EmptyResult();
         }
     }
 
-    private async Task<SKBitmap> GenerateImage(Locker locker)
+    private static StreamContent JpegPart(SKData data)
+    {
+        var part = new StreamContent(data.AsStream(true));
+        part.Headers.ContentType = new("image/jpeg");
+        return part;
+    }
+
+    private async Task<SKBitmap> GenerateImage(Locker locker, CancellationToken token)
     {
         // Calculate rows and columns based on locker.Items count
         // Columns and Rows should be equal
@@ -70,8 +91,26 @@ public class AccountImageController(
         var imageInfo = new SKImageInfo(
             50 + 256 * columns + 25 * (columns - 1) + 50,
             50 + nameFontSize + 50 + rows * 313 + (rows - 1) * 25 + footerSpace);
-        var bitmap = new SKBitmap(imageInfo);
+        // Keep the output below 400 MiB even for a complete collection.
+        var scale = Math.Min(1f, 10000f / Math.Max(imageInfo.Width, imageInfo.Height));
+        var bitmap = new SKBitmap((int)(imageInfo.Width * scale), (int)(imageInfo.Height * scale));
+        try
+        {
+            await DrawLocker(locker, token, bitmap, scale, imageInfo, uiResizingFactor, nameFontSize, columns, footerSpace);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    private async Task DrawLocker(Locker locker, CancellationToken token, SKBitmap bitmap, float scale,
+        SKImageInfo imageInfo, float uiResizingFactor, int nameFontSize, int columns, int footerSpace)
+    {
         using var canvas = new SKCanvas(bitmap);
+        canvas.Scale(scale);
 
         using var backgroundPaint = new SKPaintSafe();
         backgroundPaint.IsAntialias = true;
@@ -114,37 +153,37 @@ public class AccountImageController(
         using var discordBoxBitmap = await ImageUtils.GenerateDiscordBox(assets, locker.UserName, uiResizingFactor);
         canvas.DrawBitmap(discordBoxBitmap, imageInfo.Width - 50 - discordBoxBitmap.Width, 39);
 
-        var column = 0;
-        var row = 0;
-        foreach (var item in locker.Items)
+        using var cardPaint = new SKPaint { FilterQuality = SKFilterQuality.Medium };
+        var index = 0;
+        using var client = clientFactory.CreateClient();
+        Directory.CreateDirectory(BASE_ITEM_IMAGE_PATH);
+        foreach (var batch in locker.Items.Chunk(64))
         {
-            canvas.DrawBitmap(
-                item.Image,
-                50 + 256 * column + 25 * column,
-                50 + nameFontSize + 50 + row * 313 + row * 25);
-            column++;
-            if (column != columns) continue;
-            column = 0;
-            row++;
+            await GenerateItemCards(batch, client, token);
+            foreach (var item in batch)
+            {
+                canvas.DrawBitmap(item.Image, 50 + 281 * (index % columns),
+                    100 + nameFontSize + 338 * (index / columns), cardPaint);
+                item.Dispose();
+                item.Image = null;
+                index++;
+            }
         }
 
         // Load Footer.svg file as a stream
         using var footerBitmap = await GenerateFooter(uiResizingFactor);
         canvas.DrawBitmap(footerBitmap, (imageInfo.Width - footerBitmap.Width) / 2.0f,
             imageInfo.Height - (footerSpace + footerBitmap.Height) / 2.0f);
-
-        return bitmap;
     }
 
-    private async Task GenerateItemCards(Locker locker, CancellationToken cancellationToken)
+    private async Task GenerateItemCards(LockerItem[] items, HttpClient client, CancellationToken cancellationToken)
     {
         var options = new ParallelOptions
         {
-            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2),
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 8, 16),
             CancellationToken = cancellationToken
         };
-        using var client = clientFactory.CreateClient();
-        await Parallel.ForEachAsync(locker.Items, options, async (item, token) =>
+        await Parallel.ForEachAsync(items, options, async (item, token) =>
         {
             var filePath = Path.Combine(BASE_ITEM_IMAGE_PATH, $"{item.Id}.png");
             var fileExists = System.IO.File.Exists(filePath);
@@ -222,11 +261,20 @@ public class AccountImageController(
                 {
                     if (!fileExists)
                     {
-                        Directory.CreateDirectory(BASE_ITEM_IMAGE_PATH);
                         using var data = itemImage.Encode(SKEncodedImageFormat.Png, 100);
-                        await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write,
-                            FileShare.None, 4096, true);
-                        await data.AsStream().CopyToAsync(fileStream, token);
+                        var temporary = $"{filePath}.{Guid.NewGuid():N}.tmp";
+                        try
+                        {
+                            await using (var stream = System.IO.File.Create(temporary))
+                            {
+                                await data.AsStream().CopyToAsync(stream, token);
+                            }
+                            System.IO.File.Move(temporary, filePath, overwrite: true);
+                        }
+                        finally
+                        {
+                            System.IO.File.Delete(temporary);
+                        }
                     }
 
                     item.Image = await GenerateItemCard(item, itemImage);
@@ -380,9 +428,8 @@ public class AccountImageController(
 
         if (!uri.Host.Equals("fortnite-api.com", StringComparison.OrdinalIgnoreCase)) return originalUrl;
 
-        var basePart = $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}";
-        var filePart = uri.Segments.Last();
-        var modifiedFileName = filePart.Insert(filePart.LastIndexOf('.'), $"_{size}");
-        return $"{basePart}{modifiedFileName}";
+        var extension = uri.AbsolutePath.LastIndexOf('.');
+        if (extension <= uri.AbsolutePath.LastIndexOf('/')) return originalUrl;
+        return new UriBuilder(uri) { Path = uri.AbsolutePath.Insert(extension, $"_{size}") }.Uri.AbsoluteUri;
     }
 }
