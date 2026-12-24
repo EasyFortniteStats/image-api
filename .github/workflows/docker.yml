@@ -1,31 +1,130 @@
-﻿name: Docker image
+name: release
+
+permissions:
+  contents: read
 
 on:
   push:
-    branches: [ stable, beta ]
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    types: [ opened, reopened, synchronize ]
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  DOCKER_TAG: ${{ github.ref == 'refs/heads/stable' && 'latest' || 'beta' }}
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  release-info:
+    name: release info
+    if: github.event.deleted != true
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      is_release: ${{ steps.release.outputs.is_release }}
+      channel: ${{ steps.release.outputs.channel }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Detect release
+        id: release
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          number='(0|[1-9][0-9]*)'
+          version_pattern="v${number}[.]${number}[.]${number}"
+          if [[ "$GITHUB_REF_NAME" =~ ^${version_pattern}$ ]]; then
+            channel=stable
+          elif [[ "$GITHUB_REF_NAME" =~ ^${version_pattern}-beta[.]${number}$ ]]; then
+            channel=beta
+          else
+            echo "Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+
+          {
+            echo "is_release=true"
+            echo "channel=$channel"
+            echo "version=${GITHUB_REF_NAME#v}"
+          } >> "$GITHUB_OUTPUT"
+
   docker:
+    needs: release-info
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Setup Blacksmith Builder
         uses: useblacksmith/setup-docker-builder@v2.4.0
-      - name: Login to DockerHub
+        with:
+          cache-key: ${{ github.event.repository.name }}-docker
+
+      - name: Login to ${{ env.REGISTRY }}
+        if: needs.release-info.outputs.is_release == 'true'
         uses: docker/login-action@v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable=${{ needs.release-info.outputs.channel == 'stable' }}
+            type=raw,value=stable,enable=${{ needs.release-info.outputs.channel == 'stable' }}
+            type=raw,value=beta,enable=${{ needs.release-info.outputs.channel == 'beta' }}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}},enable=${{ needs.release-info.outputs.is_release == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.release-info.outputs.channel == 'stable' }}
+
       - name: Build and push
+        id: build
         uses: useblacksmith/build-push-action@v2.3.0
         with:
-          push: true
-          tags: luc1412/easyfnstats-image:${{ env.DOCKER_TAG }}
+          context: .
+          file: Dockerfile
+          push: ${{ needs.release-info.outputs.is_release == 'true' }}
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Record published digest
+        if: needs.release-info.outputs.is_release == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          image=$(echo "$REGISTRY/$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
+          printf '`%s@%s`\n' "$image" "${DIGEST:?}" >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: GitHub release
+    needs: [ release-info, docker ]
+    if: needs.release-info.outputs.is_release == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: write
+    steps:
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3.0.5
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ needs.release-info.outputs.channel }} ${{ needs.release-info.outputs.version }}
+          prerelease: ${{ needs.release-info.outputs.channel == 'beta' }}
+          generate_release_notes: true
