@@ -1,5 +1,5 @@
 # Match the web project's TargetFramework in both stages.
-ARG DOTNET_VERSION=10.0
+ARG DOTNET_VERSION=11.0
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS base
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=80
