@@ -21,12 +21,17 @@ public static class TextDrawingExtensions
             SKTextAlign horizontalAlignment = SKTextAlign.Left,
             VerticalTextAlignment verticalAlignment = VerticalTextAlignment.Top)
         {
+            if (verticalAlignment == VerticalTextAlignment.Baseline)
+            {
+                canvas.DrawText(text, anchor.X, anchor.Y, horizontalAlignment, font, paint);
+                return;
+            }
+
             font.MeasureText(text, out var bounds, paint);
             var baseline = verticalAlignment switch
             {
                 VerticalTextAlignment.Top => anchor.Y - bounds.Top,
                 VerticalTextAlignment.Center => anchor.Y - bounds.MidY,
-                VerticalTextAlignment.Baseline => anchor.Y,
                 VerticalTextAlignment.Bottom => anchor.Y - bounds.Bottom,
                 _ => throw new ArgumentOutOfRangeException(nameof(verticalAlignment), verticalAlignment, null)
             };

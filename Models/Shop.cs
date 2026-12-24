@@ -1,7 +1,4 @@
-﻿using System.Text.Json.Serialization;
-using SkiaSharp;
-
-namespace EasyFortniteStats_ImageApi.Models;
+﻿namespace EasyFortniteStats_ImageApi.Models;
 
 public class Shop
 {
@@ -23,6 +20,7 @@ public class Shop
     public string GetLocaleTemplateHash()
     {
         var hash = new HashCode();
+        hash.Add(Title);
         hash.Add(Date);
         foreach (var section in Sections)
             hash.Add(section.GetLocaleTemplateHash());
@@ -71,8 +69,6 @@ public class ShopEntry
     public string FallbackImageUrl { get; set; }
     public bool IsSpecial { get; set; }
 
-    [JsonIgnore] public SKBitmap? Image { get; set; }
-
     public int GetTemplateHash()
     {
         var hash = new HashCode();
@@ -98,6 +94,12 @@ public class ShopEntry
         var hash = new HashCode();
         hash.Add(GetTemplateHash());
         hash.Add(Name);
+        if (Banner != null)
+        {
+            hash.Add(Banner.Text);
+            foreach (var color in Banner.Colors)
+                hash.Add(color);
+        }
         return hash.ToHashCode();
     }
 }
@@ -106,50 +108,4 @@ public class ShopEntryBanner
 {
     public string Text { get; set; }
     public string[] Colors { get; set; }
-}
-
-public class ShopSectionLocationData
-{
-    public ShopSectionLocationData(string id, ShopLocationDataEntry? name, ShopEntryLocationData[] entries)
-    {
-        Id = id;
-        Name = name;
-        Entries = entries;
-    }
-
-    public string Id { get; }
-    public ShopLocationDataEntry? Name { get; }
-    public ShopEntryLocationData[] Entries { get; }
-}
-
-public class ShopEntryLocationData(
-    string id,
-    ShopLocationDataEntry name,
-    ShopLocationDataEntry price,
-    ShopLocationDataEntry? banner)
-{
-    public string Id { get; } = id;
-    public ShopLocationDataEntry Name { get; } = name;
-    public ShopLocationDataEntry Price { get; } = price;
-    public ShopLocationDataEntry? Banner { get; } = banner;
-}
-
-public class ShopLocationDataEntry
-{
-    public ShopLocationDataEntry(int x, int y)
-    {
-        X = x;
-        Y = y;
-    }
-
-    public ShopLocationDataEntry(int x, int y, int maxWidth)
-    {
-        X = x;
-        Y = y;
-        MaxWidth = maxWidth;
-    }
-
-    public int X { get; }
-    public int Y { get; }
-    public int? MaxWidth { get; }
 }
