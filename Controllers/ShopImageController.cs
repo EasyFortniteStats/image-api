@@ -201,7 +201,7 @@ public class ShopImageController(
             try
             {
                 var bytes = await client.GetByteArrayAsync(url, token);
-                var bitmap = SKBitmap.Decode(bytes) ?? throw new InvalidDataException("Invalid shop image.");
+                var bitmap = ImageUtils.DecodeArtwork(bytes) ?? throw new InvalidDataException("Invalid shop image.");
                 images[url] = bitmap;
                 CachedBitmap.Store(cache, key, bitmap);
             }

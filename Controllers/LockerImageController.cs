@@ -153,7 +153,7 @@ public class AccountImageController(
                 {
                     bytes = await client.GetByteArrayAsync(item.ImageUrl, token);
                 }
-                image = SKBitmap.Decode(bytes);
+                image = ImageUtils.DecodeArtwork(bytes);
             }
             catch (HttpRequestException e)
             {
