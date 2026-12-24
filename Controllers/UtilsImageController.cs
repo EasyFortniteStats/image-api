@@ -47,37 +47,19 @@ public class UtilsImageController(SharedAssets assets, ILogger<UtilsImageControl
         }
 
         var segoeFont = await assets.GetFont("Assets/Fonts/Segoe.ttf");
-        using var textPaint = new SKPaint();
-        using var textPaintFont = new SKFont();
-        textPaint.IsAntialias = true;
-        textPaint.Color = SKColors.White;
-        textPaintFont.Size = 20;
-        textPaintFont.Typeface = segoeFont;
-
-        canvas.DrawAlignedText(
-            progressBar.Text,
-            new SKPoint(500 + 5, bitmap.Height / 2f), textPaintFont,
-            textPaint,
+        using var textPaint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        using var font = new SKFont(segoeFont, 20);
+        canvas.DrawAlignedText(progressBar.Text, new SKPoint(505, bitmap.Height / 2f), font, textPaint,
             verticalAlignment: VerticalTextAlignment.Center);
 
         if (progressBar.BarText != null)
         {
-            using var barTextPaint = new SKPaint();
-            using var barTextPaintFont = new SKFont();
-            barTextPaint.IsAntialias = true;
-            barTextPaint.Color = SKColors.White;
-            barTextPaintFont.Size = 15;
-            barTextPaintFont.Typeface = segoeFont;
-
-            canvas.DrawAlignedText(
-                progressBar.BarText,
-                SKRect.Create(0, 0, 500, bitmap.Height), barTextPaintFont,
-                barTextPaint,
-                SKTextAlign.Center,
-                VerticalTextAlignment.Center);
+            font.Size = 15;
+            canvas.DrawAlignedText(progressBar.BarText, SKRect.Create(0, 0, 500, bitmap.Height),
+                font, textPaint, SKTextAlign.Center, VerticalTextAlignment.Center);
         }
 
-        var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        var data = ImageUtils.EncodePng(bitmap, gradientsOnly: true);
         return File(data.AsStream(true), "image/png");
     }
 

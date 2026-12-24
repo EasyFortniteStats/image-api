@@ -1,5 +1,4 @@
-﻿using System.Text;
-using System.Text.RegularExpressions;
+﻿using System.Collections.Concurrent;
 using AsyncKeyedLock;
 using EasyFortniteStats_ImageApi.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -11,7 +10,7 @@ namespace EasyFortniteStats_ImageApi.Controllers;
 
 [ApiController]
 [Route("shop")]
-public partial class ShopImageController(
+public class ShopImageController(
     IMemoryCache cache,
     IHttpClientFactory clientFactory,
     AsyncKeyedLocker<string> namedLock,
@@ -38,71 +37,15 @@ public partial class ShopImageController(
     private const float ENTRY_NAME_FONT_SIZE = 27f;
     private const float ENTRY_PRICE_FONT_SIZE = 21f;
 
-
-    private static readonly MemoryCacheEntryOptions ShopImageCacheOptions = new()
-    {
-        AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10),
-        PostEvictionCallbacks =
-        {
-            new PostEvictionCallbackRegistration
-            {
-                EvictionCallback = ImageUtils.BitmapPostEvictionCallback
-            }
-        }
-    };
-
     [HttpPost]
     public async Task<IActionResult> Shop([FromBody] Shop shop, [FromQuery] bool? forceNew, CancellationToken cancellationToken)
     {
-        var _forceNew = forceNew ?? false;
         logger.LogInformation("Item Shop image request received");
-        var templateHash = shop.GetTemplateHash();
-        var localeTemplateHash = shop.GetLocaleTemplateHash();
-
-        SKBitmap templateBitmapCopy;
-        ShopSectionLocationData[]? locationData;
-        using (await namedLock.LockAsync($"shop_template_{templateHash}", cancellationToken).ConfigureAwait(false))
-        {
-            logger.LogDebug("Acquired shop template lock");
-            var templateBitmap = cache.Get<SKBitmap?>($"shop_template_bmp_{templateHash}");
-            locationData = cache.Get<ShopSectionLocationData[]?>($"shop_location_data_{templateHash}");
-            if (_forceNew || templateBitmap is null)
-            {
-                logger.LogDebug("Generating new shop template");
-                await PrefetchImages(shop, cancellationToken);
-                var templateGenerationResult = await GenerateTemplate(shop);
-                templateBitmap = templateGenerationResult.Item2;
-                locationData = templateGenerationResult.Item1;
-                cache.Set($"shop_template_bmp_{templateHash}", templateBitmap, ShopImageCacheOptions);
-                cache.Set($"shop_location_data_{templateHash}", locationData, TimeSpan.FromMinutes(10));
-            }
-            templateBitmapCopy = templateBitmap.Copy();
-            logger.LogDebug("Releasing shop template lock");
-        }
-
-        using (templateBitmapCopy)
-        {
-            SKBitmap localeTemplateBitmapCopy;
-            using (await namedLock.LockAsync($"shop_template_{localeTemplateHash}", cancellationToken).ConfigureAwait(false))
-            {
-                logger.LogDebug("Acquired locale shop template lock");
-                var localeTemplateBitmap = cache.Get<SKBitmap?>($"shop_template_{localeTemplateHash}_bmp");
-                if (_forceNew || localeTemplateBitmap == null)
-                {
-                    logger.LogDebug("Generating new locale shop template");
-                    localeTemplateBitmap = await GenerateLocaleTemplate(shop, templateBitmapCopy, locationData!);
-                    cache.Set($"shop_template_{localeTemplateHash}_bmp", localeTemplateBitmap, ShopImageCacheOptions);
-                }
-                localeTemplateBitmapCopy = localeTemplateBitmap.Copy();
-                logger.LogDebug("Releasing locale shop template lock");
-            }
-
-            logger.LogDebug("Generating final shop image");
-            using var localeCopy = localeTemplateBitmapCopy;
-            using var shopImage = await GenerateShopImage(shop, localeCopy);
-            var data = shopImage.Encode(SKEncodedImageFormat.Png, 100);
-            return File(data.AsStream(true), "image/png");
-        }
+        using var template = await Localize(shop.Sections, shop, $"shop_locale_{shop.GetLocaleTemplateHash()}",
+            forceNew == true, cancellationToken);
+        using var image = new SKBitmap(template.Info);
+        await DrawShopImage(shop, template, image);
+        return File(ImageUtils.EncodePng(image).AsStream(true), "image/png");
     }
 
     [HttpPost("section")]
@@ -110,104 +53,169 @@ public partial class ShopImageController(
         [FromBody] ShopSection section, [FromQuery] string? locale, [FromQuery] bool? isNewShop,
         CancellationToken cancellationToken)
     {
-        locale ??= "en";
-        var _isNewShop = isNewShop ?? false;
-        logger.LogInformation("Item Shop section image request received | Locale = {Locale} | New Shop = {SectionId}", locale, section.Id);
-
-        SKBitmap templateBitmapCopy;
-        ShopSectionLocationData? shopSectionLocationData;
-
-        using (await namedLock.LockAsync($"shop_section_template_{section.Id}", cancellationToken).ConfigureAwait(false))
-        {
-            var templateBitmap = cache.Get<SKBitmap?>($"shop_section_template_bmp_{section.Id}");
-            shopSectionLocationData = cache.Get<ShopSectionLocationData?>($"shop_section_location_data_{section.Id}");
-            if (_isNewShop || templateBitmap is null)
-            {
-                await PrefetchImages([section], cancellationToken);
-                var templateGenerationResult = await GenerateSectionTemplate(section);
-                templateBitmap = templateGenerationResult.Item2;
-                shopSectionLocationData = templateGenerationResult.Item1;
-                cache.Set($"shop_section_template_bmp_{section.Id}", templateBitmap, ShopImageCacheOptions);
-                cache.Set($"shop_section_location_data_{section.Id}", shopSectionLocationData,
-                    TimeSpan.FromMinutes(10));
-            }
-            templateBitmapCopy = templateBitmap.Copy();
-        }
-
-        using var templateCopy = templateBitmapCopy;
-        SKBitmap localeTemplateBitmapCopy;
-
-        var lockName = $"shop_section_template_{locale}_{section.Id}";
-        using (await namedLock.LockAsync(lockName, cancellationToken).ConfigureAwait(false))
-        {
-            var localeTemplateBitmap = cache.Get<SKBitmap?>($"shop_section_template_{locale}_bmp_{section.Id}");
-            if (_isNewShop || localeTemplateBitmap == null)
-            {
-                localeTemplateBitmap =
-                    await GenerateSectionLocaleTemplate(section, templateCopy, shopSectionLocationData!);
-                cache.Set($"shop_section_template_{locale}_bmp_{section.Id}", localeTemplateBitmap,
-                    ShopImageCacheOptions);
-            }
-            localeTemplateBitmapCopy = localeTemplateBitmap.Copy();
-        }
-
-        using var localeCopy = localeTemplateBitmapCopy;
-        using var image = await GenerateShopSectionImage(section, localeCopy);
-        var data = image.Encode(SKEncodedImageFormat.Png, 100);
-        return File(data.AsStream(true), "image/png");
+        logger.LogInformation("Item Shop section image request received | Locale = {Locale} | Section = {SectionId}",
+            locale, section.Id);
+        var key = $"section_locale_{locale ?? "en"}_{section.GetLocaleTemplateHash()}";
+        using var image = await Localize([section], null, key, isNewShop == true, cancellationToken);
+        return File(ImageUtils.EncodePng(image).AsStream(true), "image/png");
     }
 
-    private Task PrefetchImages(Shop shop, CancellationToken cancellationToken)
+    private async Task<SKBitmap> Localize(ShopSection[] sections, Shop? shop, string key, bool refresh,
+        CancellationToken token)
     {
-        return PrefetchImages(shop.Sections, cancellationToken);
+        if (!refresh && CachedBitmap.Get(cache, key) is { } cached) return cached;
+        using var held = await namedLock.LockAsync(key, token);
+        if (!refresh && CachedBitmap.Get(cache, key) is { } existing) return existing;
+
+        var baseKey = shop is null ? $"section_{sections[0].GetTemplateHash()}" : $"shop_{shop.GetTemplateHash()}";
+        using var template = await GetBaseTemplate(sections, shop is null, baseKey, refresh, token);
+        var localized = template.Copy();
+        try
+        {
+            await DrawLabels(localized, sections, shop);
+            CachedBitmap.Store(cache, key, localized);
+            return localized;
+        }
+        catch
+        {
+            localized.Dispose();
+            throw;
+        }
     }
 
-    private async Task PrefetchImages(IReadOnlyList<ShopSection> sections, CancellationToken cancellationToken)
+    private async Task<SKBitmap> GetBaseTemplate(ShopSection[] sections, bool singleSection, string key,
+        bool refresh, CancellationToken token)
     {
-        var entries = sections.SelectMany(x => x.Entries);
+        using var held = await namedLock.LockAsync(key, token);
+        if (!refresh && CachedBitmap.Get(cache, key) is { } cached) return cached;
+
+        var layout = GetLayout(sections.Length, singleSection);
+        var images = new ConcurrentDictionary<string, SKBitmap>(StringComparer.Ordinal);
+        var bitmap = new SKBitmap(layout.Width, layout.Height);
+        try
+        {
+            await PrefetchImages(sections, images, token);
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                foreach (var (section, x, y) in Positions(sections, layout.Rows, singleSection))
+                {
+                    canvas.Save();
+                    canvas.Translate(x, y);
+                    canvas.ClipRect(SKRect.Create(SECTION_WIDTH, SECTION_HEIGHT));
+                    foreach (var (entry, rect) in Cards(section))
+                    {
+                        using var card = new SKBitmap((int)rect.Width, (int)rect.Height);
+                        await DrawItemCard(card, entry, images[entry.ImageUrl ?? entry.FallbackImageUrl]);
+                        card.SetImmutable();
+                        using var clip = new SKRoundRect(rect, 20);
+                        canvas.Save();
+                        canvas.ClipRoundRect(clip, antialias: true);
+                        canvas.DrawBitmap(card, rect.Left, rect.Top, SKSamplingOptions.Default);
+                        canvas.Restore();
+                    }
+                    canvas.Restore();
+                }
+            }
+
+            CachedBitmap.Store(cache, key, bitmap);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+        finally
+        {
+            foreach (var image in images.Values)
+                image.Dispose();
+        }
+    }
+
+    private static (int Width, int Height, int Rows) GetLayout(int count, bool singleSection)
+    {
+        if (singleSection) return (SECTION_WIDTH, SECTION_HEIGHT, 1);
+
+        var best = float.MaxValue;
+        (int, int, int) layout = default;
+        for (var columns = 2; columns <= 15; columns++)
+        {
+            var width = HORIZONTAL_PADDING * 2 + columns * SECTION_WIDTH + (columns - 1) * COLUMN_SPACE;
+            var rows = (count + columns - 1) / columns;
+            var height = HEADER_HEIGHT + rows * SECTION_HEIGHT + (rows - 1) * CARD_SPACE + BOTTOM_PADDING;
+            var diff = Math.Abs((float)width / height - 1);
+            if (diff >= best) break;
+            best = diff;
+            layout = (width, height, rows);
+        }
+        return layout;
+    }
+
+    private static IEnumerable<(ShopSection Section, int X, int Y)> Positions(
+        ShopSection[] sections, int rows, bool singleSection)
+    {
+        for (var i = 0; i < sections.Length; i++)
+        {
+            var x = singleSection ? 0 : HORIZONTAL_PADDING + i / rows * (SECTION_WIDTH + COLUMN_SPACE);
+            var y = singleSection ? 0 : HEADER_HEIGHT + i % rows * (SECTION_HEIGHT + CARD_SPACE);
+            yield return (sections[i], x, y);
+        }
+    }
+
+    private static IEnumerable<(ShopEntry Entry, SKRect Rect)> Cards(ShopSection section)
+    {
+        var position = 0f;
+        foreach (var entry in section.Entries)
+        {
+            if (entry.Size >= 1) position = MathF.Ceiling(position);
+            var x = (int)position * (CARD_WIDTH + CARD_SPACE);
+            var y = SECTION_HEIGHT - CARD_HEIGHT + (position % 1 == 0 ? 0 : (CARD_HEIGHT + CARD_SPACE) / 2);
+            var cells = (int)MathF.Ceiling(entry.Size);
+            var width = cells * CARD_WIDTH + (cells - 1) * CARD_SPACE;
+            var height = entry.Size % 1 == 0 ? CARD_HEIGHT : (CARD_HEIGHT - CARD_SPACE) / 2;
+            yield return (entry, SKRect.Create(x, y, width, height));
+            position += entry.Size;
+        }
+    }
+
+    private async Task PrefetchImages(ShopSection[] sections, ConcurrentDictionary<string, SKBitmap> images,
+        CancellationToken cancellationToken)
+    {
+        var urls = sections.SelectMany(x => x.Entries).Select(x => x.ImageUrl ?? x.FallbackImageUrl).Distinct();
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2),
             CancellationToken = cancellationToken
         };
         using var client = clientFactory.CreateClient();
-        await Parallel.ForEachAsync(entries, options, async (entry, token) =>
+        await Parallel.ForEachAsync(urls, options, async (url, token) =>
         {
-            var cacheKey = $"shop_image_{entry.Id}";
-            using (await namedLock.LockAsync(cacheKey, token).ConfigureAwait(false))
+            var key = $"shop_image_{url}";
+            using var held = await namedLock.LockAsync(key, token);
+            if (CachedBitmap.Get(cache, key) is { } cached)
             {
-                var cachedBitmap = cache.Get<SKBitmap?>(cacheKey);
-                if (cachedBitmap is not null)
-                {
-                    entry.Image = cachedBitmap;
-                    return;
-                }
+                images[url] = cached;
+                return;
+            }
 
-                var url = entry.ImageUrl ?? entry.FallbackImageUrl;
-                SKBitmap bitmap;
-
-                try
-                {
-                    var imageBytes = await client.GetByteArrayAsync(url, token);
-                    bitmap = SKBitmap.Decode(imageBytes)
-                        ?? throw new InvalidDataException($"Upstream image for shop entry '{entry.Id}' is invalid.");
-                }
-                catch (Exception)
-                {
-                    bitmap = new SKBitmap(512, 512);
-                }
-
-                entry.Image = bitmap;
-                // cache image for 10 minutes & make sure it gets disposed after the period
-                cache.Set(cacheKey, bitmap, ShopImageCacheOptions);
+            try
+            {
+                var bytes = await client.GetByteArrayAsync(url, token);
+                var bitmap = SKBitmap.Decode(bytes) ?? throw new InvalidDataException("Invalid shop image.");
+                images[url] = bitmap;
+                CachedBitmap.Store(cache, key, bitmap);
+            }
+            catch (Exception error) when (error is HttpRequestException or InvalidDataException ||
+                                          error is TaskCanceledException && !token.IsCancellationRequested)
+            {
+                images[url] = new SKBitmap(1, 1);
             }
         });
     }
 
-    private async Task<SKBitmap> GenerateShopImage(Shop shop, SKBitmap templateBitmap)
+    private async Task DrawShopImage(Shop shop, SKBitmap templateBitmap, SKBitmap bitmap)
     {
-        var imageInfo = new SKImageInfo(templateBitmap.Width, templateBitmap.Height);
-        var bitmap = new SKBitmap(imageInfo);
+        var imageInfo = bitmap.Info;
         using var canvas = new SKCanvas(bitmap);
 
         var backgroundBitmap = await assets.GetBitmap("data/images/{0}", shop.BackgroundImagePath); // don't dispose
@@ -227,12 +235,10 @@ public partial class ShopImageController(
         }
         else
         {
-            using var backgroundImagePaint = new SKPaint();
-            backgroundImagePaint.IsAntialias = true;
-
+            using var clip = new SKRoundRect(imageInfo.Rect, 50);
             canvas.Save();
-            canvas.ClipRoundRect(new SKRoundRect(imageInfo.Rect, 50), antialias: true);
-            canvas.DrawBitmap(backgroundBitmap, imageInfo.Rect, ImageUtils.Resize, backgroundImagePaint);
+            canvas.ClipRoundRect(clip, antialias: true);
+            canvas.DrawBitmap(backgroundBitmap, imageInfo.Rect, ImageUtils.Resize);
             canvas.Restore();
         }
 
@@ -240,16 +246,8 @@ public partial class ShopImageController(
 
         if (shop is { CreatorCode: not null, CreatorCodeTitle: not null })
         {
-            using var shopTitlePaint = new SKPaint();
-            using var shopTitlePaintFont = new SKFont();
-            shopTitlePaint.IsAntialias = true;
-            shopTitlePaintFont.Size = TITLE_FONT_SIZE;
-            shopTitlePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf");
-
-
-            var shopTitleWidth = shopTitlePaintFont.MeasureText(shop.Title, shopTitlePaint);
-
-
+            using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf"), TITLE_FONT_SIZE);
+            var shopTitleWidth = font.MeasureText(shop.Title);
             var maxBoxWidth = imageInfo.Width - 3 * HORIZONTAL_PADDING - shopTitleWidth;
             if (maxBoxWidth > 0)
             {
@@ -262,239 +260,64 @@ public partial class ShopImageController(
             canvas.DrawBitmap(adBannerBitmap, imageInfo.Width - 100 - 50 - adBannerBitmap!.Width,
                 100 - adBannerBitmap.Height / 2f, SKSamplingOptions.Default);
         }
-
-        return bitmap;
     }
 
-    private async Task<SKBitmap> GenerateLocaleTemplate(Shop shop, SKBitmap templateBitmap,
-        IEnumerable<ShopSectionLocationData> shopSectionLocationData)
+    private async Task DrawLabels(SKBitmap bitmap, ShopSection[] sections, Shop? shop)
     {
-        var imageInfo = new SKImageInfo(templateBitmap.Width, templateBitmap.Height);
-        var bitmap = new SKBitmap(imageInfo);
         using var canvas = new SKCanvas(bitmap);
-
-        canvas.DrawBitmap(templateBitmap, SKPoint.Empty, SKSamplingOptions.Default);
-
-        // Drawing the shop title
-        using var shopTitlePaint = new SKPaint();
-        using var shopTitlePaintFont = new SKFont();
-        shopTitlePaint.IsAntialias = true;
-        shopTitlePaintFont.Size = TITLE_FONT_SIZE;
-        shopTitlePaint.Color = SKColors.White;
-        shopTitlePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf");
-
-        var shopTitleWidth = shopTitlePaintFont.MeasureText(shop.Title, shopTitlePaint);
-        canvas.DrawAlignedText(shop.Title, new SKPoint(100, 50), shopTitlePaintFont, shopTitlePaint);
-
-        // Drawing the date
-        using var datePaint = new SKPaint();
-        using var datePaintFont = new SKFont();
-        datePaint.IsAntialias = true;
-        datePaintFont.Size = DATE_FONT_SIZE;
-        datePaint.Color = SKColors.White;
-        datePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-86BoldItalic.otf");
-
-        var datePoint = new SKPoint(
-            Math.Max(HORIZONTAL_PADDING + shopTitleWidth / 2f,
-                HORIZONTAL_PADDING + datePaintFont.MeasureText(shop.Date, datePaint) / 2),
-            313);
-        canvas.DrawAlignedText(shop.Date, datePoint, datePaintFont, datePaint, SKTextAlign.Center);
-
-        foreach (var sectionLocationData in shopSectionLocationData)
+        using var white = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        var boldItalic = await assets.GetFont("Assets/Fonts/Fortnite-86BoldItalic.otf");
+        if (shop != null)
         {
-            var shopSection = shop.Sections.FirstOrDefault(x => x.Id == sectionLocationData.Id);
+            using var titleFont = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf"), TITLE_FONT_SIZE);
+            using var dateFont = new SKFont(boldItalic, DATE_FONT_SIZE);
+            var titleWidth = titleFont.MeasureText(shop.Title, out var bounds, white);
+            canvas.DrawText(shop.Title, HORIZONTAL_PADDING, 50 - bounds.Top, SKTextAlign.Left, titleFont, white);
+            var dateX = HORIZONTAL_PADDING + Math.Max(titleWidth, dateFont.MeasureText(shop.Date, white)) / 2;
+            canvas.DrawAlignedText(shop.Date, new SKPoint(dateX, 313), dateFont, white, SKTextAlign.Center);
+        }
 
-            // Draw the section name if it exists
-            if (sectionLocationData.Name != null && shopSection?.Name != null)
+        using var bannerFont = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-76BoldItalic.otf"), 17);
+        var medium = await assets.GetFont("Assets/Fonts/Fortnite-75Medium.otf");
+        using var sectionFont = new SKFont(boldItalic, SECTION_NAME_FONT_SIZE);
+        using var nameFont = new SKFont(medium, ENTRY_NAME_FONT_SIZE);
+        using var priceFont = new SKFont(medium, ENTRY_PRICE_FONT_SIZE);
+        using var oldPricePaint = new SKPaint { IsAntialias = true, StrokeWidth = 2, Color = SKColors.White.WithAlpha(153) };
+        var descent = priceFont.Metrics.Descent;
+        var layout = GetLayout(sections.Length, shop is null);
+        foreach (var (section, x, y) in Positions(sections, layout.Rows, shop is null))
+        {
+            if (section.Name != null)
+                canvas.DrawAlignedText(section.Name, new SKPoint(x, y), sectionFont, white);
+
+            foreach (var (entry, rect) in Cards(section))
             {
-                using var sectionNamePaint = new SKPaint();
-                using var sectionNamePaintFont = new SKFont();
-                sectionNamePaint.IsAntialias = true;
-                sectionNamePaintFont.Size = SECTION_NAME_FONT_SIZE;
-                sectionNamePaint.Color = SKColors.White;
-                sectionNamePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-86BoldItalic.otf");
-
-                var sectionNamePoint = new SKPoint(sectionLocationData.Name.X, sectionLocationData.Name.Y);
-                canvas.DrawAlignedText(shopSection.Name, sectionNamePoint, sectionNamePaintFont, sectionNamePaint);
-            }
-
-            foreach (var entryLocationData in sectionLocationData.Entries)
-            {
-                var shopEntry = shopSection?.Entries?.FirstOrDefault(x => x.Id == entryLocationData.Id);
-                if (shopEntry is null)
-                    continue;
-
-                using var entryNamePaint = new SKPaint();
-                using var entryNamePaintFont = new SKFont();
-                entryNamePaint.IsAntialias = true;
-                entryNamePaintFont.Size = ENTRY_NAME_FONT_SIZE;
-                entryNamePaint.Color = SKColors.White;
-                entryNamePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-75Medium.otf");
-
-                var nameLines = SplitNameText(shopEntry.Name, entryLocationData.Name.MaxWidth ?? 0,
-                    entryNamePaintFont, entryNamePaint);
-                if (nameLines.Length > 1)
+                var left = x + rect.Left;
+                var bottom = y + rect.Bottom;
+                var lines = SplitNameText(entry.Name, (int)rect.Width - 2 * CARD_PADDING, nameFont, white);
+                for (var i = 0; i < lines.Length; i++)
                 {
-                    canvas.DrawAlignedText(
-                        nameLines[0],
-                        new SKPoint(entryLocationData.Name.X, entryLocationData.Name.Y - 33), entryNamePaintFont,
-                        entryNamePaint);
+                    var anchor = new SKPoint(left + 13, bottom - 72 - (lines.Length - 1 - i) * 33);
+                    canvas.DrawAlignedText(lines[i], anchor, nameFont, white);
                 }
 
-                canvas.DrawAlignedText(
-                    nameLines.Last(),
-                    new SKPoint(entryLocationData.Name.X, entryLocationData.Name.Y), entryNamePaintFont,
-                    entryNamePaint);
-
-                // Draw the shop entry price
-                using var pricePaint = new SKPaint();
-                using var pricePaintFont = new SKFont();
-                pricePaint.IsAntialias = true;
-                pricePaintFont.Size = ENTRY_PRICE_FONT_SIZE;
-                pricePaint.Color = SKColors.White;
-                pricePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-75Medium.otf");
-
-                var priceTextWidth = pricePaintFont.MeasureText(shopEntry.FinalPrice, pricePaint);
-                var pricePoint = new SKPoint(
-                    entryLocationData.Price.X,
-                    entryLocationData.Price.Y - pricePaintFont.Metrics.Descent);
-                canvas.DrawAlignedText(
-                    shopEntry.FinalPrice,
-                    pricePoint, pricePaintFont,
-                    pricePaint,
-                    verticalAlignment: VerticalTextAlignment.Baseline);
-
-                // Draw strikeout old price if item is discounted
-                if (shopEntry.FinalPrice != shopEntry.RegularPrice)
+                var priceX = left + 13 + 22 + 8;
+                var baseline = bottom - 8 - descent;
+                canvas.DrawText(entry.FinalPrice, priceX, baseline, SKTextAlign.Left, priceFont, white);
+                if (entry.FinalPrice != entry.RegularPrice)
                 {
-                    using var oldPricePaint = new SKPaint();
-                    using var oldPricePaintFont = new SKFont();
-                    oldPricePaint.IsAntialias = true;
-                    oldPricePaintFont.Size = ENTRY_PRICE_FONT_SIZE;
-                    oldPricePaint.Color = SKColors.White.WithAlpha((int)(.6 * 255));
-                    oldPricePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-75Medium.otf");
-
-                    var oldPriceTextWidth = oldPricePaintFont.MeasureText(shopEntry.RegularPrice, oldPricePaint);
-                    var oldPricePoint = new SKPoint(
-                        entryLocationData.Price.X + priceTextWidth + 9,
-                        entryLocationData.Price.Y - oldPricePaintFont.Metrics.Descent);
-                    canvas.DrawAlignedText(
-                        shopEntry.RegularPrice,
-                        oldPricePoint, oldPricePaintFont,
-                        oldPricePaint,
-                        verticalAlignment: VerticalTextAlignment.Baseline);
-
-                    // Draw the strikeout line
-                    using var strikePaint = new SKPaint();
-                    strikePaint.IsAntialias = true;
-                    strikePaint.StrokeWidth = 2f;
-                    strikePaint.Color = SKColors.White.WithAlpha((int)(.6 * 255));
-
-                    var strikeStart = new SKPoint(oldPricePoint.X - 4, oldPricePoint.Y - 9);
-                    var strikeEnd = new SKPoint(oldPricePoint.X + oldPriceTextWidth + 2, oldPricePoint.Y - 6);
-                    canvas.DrawLine(strikeStart, strikeEnd, strikePaint);
+                    var oldX = priceX + priceFont.MeasureText(entry.FinalPrice, white) + 9;
+                    var width = priceFont.MeasureText(entry.RegularPrice, oldPricePaint);
+                    canvas.DrawText(entry.RegularPrice, oldX, baseline, SKTextAlign.Left, priceFont, oldPricePaint);
+                    canvas.DrawLine(oldX - 4, baseline - 9, oldX + width + 2, baseline - 6, oldPricePaint);
                 }
 
-                if (shopEntry.Banner != null)
+                if (entry.Banner != null)
                 {
-                    using var bannerBitmap = await GenerateBanner(shopEntry.Banner.Text, shopEntry.Banner.Colors,
-                        (int)entryLocationData.Banner!.MaxWidth!);
-                    canvas.DrawBitmap(bannerBitmap, entryLocationData.Banner!.X, entryLocationData.Banner.Y, SKSamplingOptions.Default);
+                    DrawBanner(canvas, entry.Banner, left + 8, y + rect.Top + 8, rect.Width - 16, bannerFont);
                 }
             }
         }
-
-        return bitmap;
-    }
-
-    private async Task<(ShopSectionLocationData[], SKBitmap)> GenerateTemplate(Shop shop)
-    {
-        var columnCount = 2;
-        var bestAspectRatioDiff = float.MaxValue;
-        int width = 0, height = 0, sectionsPerColumn = 0;
-        for (var curColumnCount = columnCount; curColumnCount <= 15; curColumnCount++)
-        {
-            var curWidth = HORIZONTAL_PADDING * 2 + curColumnCount * SECTION_WIDTH +
-                           (curColumnCount - 1) * COLUMN_SPACE;
-            var curSectionsPerColumn = (int)Math.Ceiling((double)shop.Sections.Length / curColumnCount);
-            var curHeight = HEADER_HEIGHT + curSectionsPerColumn * SECTION_HEIGHT +
-                            (curSectionsPerColumn - 1) * CARD_SPACE + BOTTOM_PADDING;
-
-            // The goal is reaching a 1:1 aspect ratio
-            var aspectRatio = (float)curWidth / curHeight;
-            var aspectRatioDiff = Math.Abs(aspectRatio - 1);
-            if (aspectRatioDiff >= bestAspectRatioDiff) break;
-
-            width = curWidth;
-            height = curHeight;
-            sectionsPerColumn = curSectionsPerColumn;
-            bestAspectRatioDiff = aspectRatioDiff;
-            columnCount = curColumnCount;
-        }
-
-        var imageInfo = new SKImageInfo(width, height);
-        var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        var shopLocationData = new ShopSectionLocationData[shop.Sections.Length];
-        var iSec = 0;
-        for (var i = 0; i < columnCount; i++)
-        {
-            var sections = shop.Sections.Skip(i * sectionsPerColumn).Take(sectionsPerColumn).ToList();
-            for (var j = 0; j < sections.Count; j++)
-            {
-                var section = sections[j];
-                var sectionImageInfo = new SKImageInfo(
-                    SECTION_WIDTH, SECTION_HEIGHT);
-                using var sectionBitmap = new SKBitmap(sectionImageInfo);
-                using var sectionCanvas = new SKCanvas(sectionBitmap);
-
-                var sectionX = HORIZONTAL_PADDING + i * SECTION_WIDTH + i * COLUMN_SPACE;
-                var sectionY = HEADER_HEIGHT + j * SECTION_HEIGHT + j * CARD_SPACE;
-
-                var position = 0f;
-                var shopEntryData = new List<ShopEntryLocationData>();
-                foreach (var entry in section.Entries)
-                {
-                    // If the next card is full height, we can't fit it in the current column
-                    if (!MathF.Floor(position).Equals(position) && entry.Size >= 1) position = MathF.Ceiling(position);
-                    var entryX = (int)position * CARD_WIDTH + (int)position * CARD_SPACE;
-                    var entryY = SECTION_HEIGHT - CARD_HEIGHT +
-                                 (MathF.Floor(position).Equals(position) ? 0 : (CARD_HEIGHT + CARD_SPACE) / 2);
-                    position += entry.Size;
-
-                    using var itemCardBitmap = await GenerateItemCard(entry);
-                    using var itemCardPaint = new SKPaintSafe();
-                    itemCardPaint.IsAntialias = true;
-                    itemCardPaint.Shader = SKShader.CreateBitmap(itemCardBitmap, SKShaderTileMode.Clamp,
-                        SKShaderTileMode.Clamp, SKMatrix.CreateTranslation(entryX, entryY));
-                    sectionCanvas.DrawRoundRect(entryX, entryY, itemCardBitmap.Width, itemCardBitmap.Height, 20, 20,
-                        itemCardPaint);
-
-                    var nameLocationData = new ShopLocationDataEntry(sectionX + entryX + 13,
-                        sectionY + entryY + itemCardBitmap.Height - 72, itemCardBitmap.Width - 2 * CARD_PADDING);
-                    var priceLocationData = new ShopLocationDataEntry(sectionX + entryX + 13 + 22 + 8,
-                        sectionY + entryY + itemCardBitmap.Height - 8);
-                    ShopLocationDataEntry? bannerLocationData = null;
-                    if (entry.Banner != null)
-                        bannerLocationData = new ShopLocationDataEntry(sectionX + entryX + 8, sectionY + entryY + 8,
-                            itemCardBitmap.Width - 2 * 8);
-                    shopEntryData.Add(new ShopEntryLocationData(entry.Id, nameLocationData, priceLocationData,
-                        bannerLocationData));
-                }
-
-                ShopLocationDataEntry? sectionNameLocationData = null;
-                if (section.Name != null)
-                    sectionNameLocationData = new ShopLocationDataEntry(sectionX, sectionY);
-                shopLocationData[iSec] =
-                    new ShopSectionLocationData(section.Id, sectionNameLocationData, shopEntryData.ToArray());
-
-                canvas.DrawBitmap(sectionBitmap, new SKPoint(sectionX, sectionY), SKSamplingOptions.Default);
-                iSec++;
-            }
-        }
-
-        return (shopLocationData, bitmap);
     }
 
     private async Task<SKBitmap> GenerateCreatorCodeBox(string creatorCodeTitle, string creatorCode, float maxWidth)
@@ -502,31 +325,18 @@ public partial class ShopImageController(
         creatorCodeTitle = $" {creatorCodeTitle} · ";
         creatorCode = $"{creatorCode} ";
 
-        using var creatorCodeTitlePaint = new SKPaint();
-        using var creatorCodeTitlePaintFont = new SKFont();
-        creatorCodeTitlePaint.IsAntialias = true;
-        creatorCodeTitlePaintFont.Size = 100f;
-        creatorCodeTitlePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-76Bold.otf");
-        creatorCodeTitlePaint.Color = SKColors.Black;
-
-        using var creatorCodePaint = new SKPaint();
-        using var creatorCodePaintFont = new SKFont();
-        creatorCodePaint.IsAntialias = true;
-        creatorCodePaintFont.Size = 100f;
-        creatorCodePaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-76Bold.otf");
-        creatorCodePaint.Color = new SKColor(178, 165, 255);
-
-        float width =
-                creatorCodeTitlePaintFont.MeasureText(creatorCodeTitle, creatorCodeTitlePaint) + creatorCodeTitlePaintFont.MeasureText(creatorCode, creatorCodeTitlePaint),
-            height = 150f;
-        while (width > maxWidth)
+        using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-76Bold.otf"), 100);
+        using var titlePaint = new SKPaint { IsAntialias = true, Color = SKColors.Black };
+        using var codePaint = new SKPaint { IsAntialias = true, Color = new SKColor(178, 165, 255) };
+        float Measure() => font.MeasureText(creatorCodeTitle, titlePaint) + font.MeasureText(creatorCode, codePaint);
+        var width = Measure();
+        while (width > maxWidth && font.Size > 1)
         {
-            creatorCodeTitlePaintFont.Size--;
-            creatorCodePaintFont.Size--;
-            width = creatorCodeTitlePaintFont.MeasureText(creatorCodeTitle, creatorCodeTitlePaint) + creatorCodePaintFont.MeasureText(creatorCode, creatorCodePaint);
-            height--;
+            font.Size--;
+            width = Measure();
         }
 
+        var height = font.Size + 50;
         var imageInfo = new SKImageInfo((int)width, (int)height);
         var bitmap = new SKBitmap(imageInfo);
         using var canvas = new SKCanvas(bitmap);
@@ -537,68 +347,28 @@ public partial class ShopImageController(
         boxPaint.Style = SKPaintStyle.Fill;
         canvas.DrawRoundRect(new SKRect(0, 0, imageInfo.Width, imageInfo.Height), 100, 100, boxPaint);
 
-        var y = (imageInfo.Height - creatorCodePaintFont.Spacing) / 2 - creatorCodePaintFont.Metrics.Ascent;
+        var y = (imageInfo.Height - font.Spacing) / 2 - font.Metrics.Ascent;
 
-        canvas.DrawText(creatorCodeTitle, 0, y, SKTextAlign.Left, creatorCodeTitlePaintFont, creatorCodeTitlePaint);
-        canvas.DrawText(creatorCode, imageInfo.Width, y, SKTextAlign.Right, creatorCodePaintFont, creatorCodePaint);
-
-        return bitmap;
-    }
-
-    private async Task<SKBitmap> GenerateBanner(string text, IReadOnlyList<string> colors, int maxWidth)
-    {
-        using var bannerPaint = new SKPaint();
-        using var bannerPaintFont = new SKFont();
-        bannerPaint.IsAntialias = true;
-        bannerPaintFont.Size = 17.0f;
-        bannerPaintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-76BoldItalic.otf");
-        bannerPaint.Color = SKColor.Parse(colors[1]);
-
-        bannerPaintFont.MeasureText(text, out var textBounds, bannerPaint);
-        var maxTextWidth = maxWidth - 2 * 13;
-
-        var imageInfo = new SKImageInfo(Math.Min(2 * 13 + (int)textBounds.Width, maxWidth), 34);
-        var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        using var backgroundPaint = new SKPaint();
-        backgroundPaint.IsAntialias = true;
-        backgroundPaint.Color = SKColor.Parse(colors[0]);
-        backgroundPaint.Style = SKPaintStyle.Fill;
-
-        canvas.DrawRoundRect(new SKRect(0, 0, imageInfo.Width, imageInfo.Height), 20, 20, backgroundPaint);
-
-        if (textBounds.Width > maxTextWidth)
-        {
-            while (textBounds.Width > maxTextWidth)
-            {
-                text = text.Remove(text.Length - 1, 1);
-                bannerPaintFont.MeasureText(text + "...", out textBounds, bannerPaint);
-            }
-
-            text += "...";
-        }
-
-
-        canvas.DrawAlignedText(
-            text,
-            new SKPoint(13, imageInfo.Height / 2f), bannerPaintFont,
-            bannerPaint,
-            verticalAlignment: VerticalTextAlignment.Center);
+        canvas.DrawText(creatorCodeTitle, 0, y, SKTextAlign.Left, font, titlePaint);
+        canvas.DrawText(creatorCode, imageInfo.Width, y, SKTextAlign.Right, font, codePaint);
 
         return bitmap;
     }
 
-    private async Task<SKBitmap> GenerateItemCard(ShopEntry shopEntry)
+    private static void DrawBanner(SKCanvas canvas, ShopEntryBanner banner, float x, float y, float maxWidth,
+        SKFont font)
     {
-        var imageInfo = new SKImageInfo(
-            (int)Math.Ceiling(shopEntry.Size) * CARD_WIDTH + ((int)Math.Ceiling(shopEntry.Size) - 1) * CARD_SPACE,
-            Math.Floor(shopEntry.Size).Equals(shopEntry.Size) ? CARD_HEIGHT : CARD_HEIGHT / 2 - CARD_SPACE / 2);
-        var bitmap = new SKBitmap(imageInfo);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColor.Parse(banner.Colors[0]) };
+        var text = Ellipsize(banner.Text, maxWidth - 26, font, paint);
+        font.MeasureText(text, out var bounds, paint);
+        canvas.DrawRoundRect(x, y, Math.Min(26 + (int)bounds.Width, maxWidth), 34, 20, 20, paint);
+        paint.Color = SKColor.Parse(banner.Colors[1]);
+        canvas.DrawText(text, x + 13, y + 17 - bounds.MidY, SKTextAlign.Left, font, paint);
+    }
 
-        if (shopEntry.Image is null)
-            return bitmap;
-
+    private async Task DrawItemCard(SKBitmap bitmap, ShopEntry shopEntry, SKBitmap image)
+    {
+        var imageInfo = bitmap.Info;
         using var canvas = new SKCanvas(bitmap);
 
         if (shopEntry.BackgroundColors != null)
@@ -662,93 +432,35 @@ public partial class ShopImageController(
         {
             var coverRect = SKRect.Create(10, 10, 236, 236);
 
-            using var coverPaint = new SKPaint();
-            coverPaint.IsAntialias = true;
+            using var clip = new SKRoundRect(coverRect, 10);
             canvas.Save();
-            canvas.ClipRoundRect(new SKRoundRect(coverRect, 10), antialias: true);
-            canvas.DrawBitmap(shopEntry.Image, coverRect, ImageUtils.Resize, coverPaint);
+            canvas.ClipRoundRect(clip, antialias: true);
+            canvas.DrawBitmap(image, coverRect, ImageUtils.Resize);
             canvas.Restore();
         }
         else
         {
-            int resizeWidth, resizeHeight;
-            var aspectRatio = (float)shopEntry.Image.Width / shopEntry.Image.Height;
-
-            if (imageInfo.Width > imageInfo.Height)
-            {
-                resizeWidth = imageInfo.Width;
-                resizeHeight = (int)(imageInfo.Width / aspectRatio);
-            }
-            else
-            {
-                resizeWidth = (int)(imageInfo.Height / aspectRatio);
-                resizeHeight = imageInfo.Height;
-            }
-
-            using var imagePaint = new SKPaint();
-
-            // Car bundles get centered in the middle of the card vertically
-            if (shopEntry.ImageType == "car-bundle")
-            {
-                var cropY = (resizeHeight - imageInfo.Height) / 2f;
-                var sourceScaleY = shopEntry.Image.Height / (float)resizeHeight;
-                var sourceRect = new SKRect(0, cropY * sourceScaleY, shopEntry.Image.Width,
-                    (cropY + imageInfo.Height) * sourceScaleY);
-                canvas.DrawBitmap(shopEntry.Image, sourceRect,
-                    new SKRect(0, 0, resizeWidth, imageInfo.Height), ImageUtils.Resize, imagePaint);
-            }
-            // Center image in the middle of the card, if width is bigger than the image
-            else if (resizeWidth > imageInfo.Width)
-            {
-                var cropX = (resizeWidth - imageInfo.Width) / 2f;
-                var sourceScaleX = shopEntry.Image.Width / (float)resizeWidth;
-                var sourceRect = new SKRect(cropX * sourceScaleX, 0,
-                    (cropX + imageInfo.Width) * sourceScaleX, shopEntry.Image.Height);
-                canvas.DrawBitmap(shopEntry.Image, sourceRect,
-                    new SKRect(0, 0, imageInfo.Width, resizeHeight), ImageUtils.Resize, imagePaint);
-            }
-            else
-            {
-                var offsetMulti = shopEntry.Size >= 3f ? 0.08f : 0f;
-                canvas.DrawBitmap(shopEntry.Image,
-                    new SKRect(0, resizeHeight * -offsetMulti, resizeWidth,
-                        resizeHeight * (1 - offsetMulti)), ImageUtils.Resize, imagePaint);
-            }
+            var scale = Math.Max(imageInfo.Width / (float)image.Width, imageInfo.Height / (float)image.Height);
+            var width = image.Width * scale;
+            var height = image.Height * scale;
+            var x = (imageInfo.Width - width) / 2;
+            var y = shopEntry.ImageType == "car-bundle" ? (imageInfo.Height - height) / 2
+                : shopEntry.Size >= 3f ? -height * .08f : 0f;
+            canvas.DrawBitmap(image, SKRect.Create(x, y, width, height), ImageUtils.Resize);
         }
 
-
-        if (shopEntry.TextBackgroundColor != null)
+        if (shopEntry.TextBackgroundColor != null || shopEntry.ImageType == "track")
         {
-            var textBackgroundColor = ImageUtils.ParseColor(shopEntry.TextBackgroundColor);
-            using var shadowPaint = new SKPaintSafe();
-            shadowPaint.IsAntialias = true;
-            shadowPaint.IsDither = true;
-            shadowPaint.Shader = SKShader.CreateLinearGradient(
+            var color = shopEntry.TextBackgroundColor is { } hex
+                ? ImageUtils.ParseColor(hex)
+                : SKColors.Black.WithAlpha(204);
+            var stop = shopEntry.TextBackgroundColor != null ? .7f : .6f;
+            using var shadow = new SKPaintSafe { IsAntialias = true, IsDither = true };
+            shadow.Shader = SKShader.CreateLinearGradient(
                 new SKPoint(imageInfo.Width / 2f, imageInfo.Height),
-                new SKPoint(imageInfo.Width / 2f, imageInfo.Height * .7f),
-                [
-                    textBackgroundColor,
-                    textBackgroundColor.WithAlpha(0)
-                ],
-                [0.0f, 1.0f],
-                SKShaderTileMode.Clamp);
-            canvas.DrawRect(imageInfo.Rect, shadowPaint);
-        }
-        else if (shopEntry.ImageType == "track")
-        {
-            using var shadowPaint = new SKPaintSafe();
-            shadowPaint.IsAntialias = true;
-            shadowPaint.IsDither = true;
-            shadowPaint.Shader = SKShader.CreateLinearGradient(
-                new SKPoint(imageInfo.Width / 2f, imageInfo.Height),
-                new SKPoint(imageInfo.Width / 2f, imageInfo.Height * .6f),
-                [
-                    SKColors.Black.WithAlpha((int)(.8 * 255)),
-                    SKColors.Black.WithAlpha(0)
-                ],
-                [0.0f, 1.0f],
-                SKShaderTileMode.Clamp);
-            canvas.DrawRect(imageInfo.Rect, shadowPaint);
+                new SKPoint(imageInfo.Width / 2f, imageInfo.Height * stop),
+                [color, color.WithAlpha(0)], [0, 1], SKShaderTileMode.Clamp);
+            canvas.DrawRect(imageInfo.Rect, shadow);
         }
 
         // Draw V-Bucks icon
@@ -757,76 +469,28 @@ public partial class ShopImageController(
 
         if (shopEntry.IsSpecial)
         {
-            using var paint = new SKPaint();
-            using var paintFont = new SKFont();
-            using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-74Regular.otf"), 35.0f);
-            paint.IsAntialias = true;
-            paintFont.Size = 35.0f;
-            paint.Color = SKColors.White;
-            paintFont.Typeface = await assets.GetFont("Assets/Fonts/Fortnite-74Regular.otf");
-
-            canvas.DrawText("+", imageInfo.Width - 18, imageInfo.Height - paintFont.Metrics.Descent + 3, SKTextAlign.Right, paintFont, paint);
+            using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+            using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-74Regular.otf"), 35);
+            canvas.DrawText("+", imageInfo.Width - 18, imageInfo.Height - font.Metrics.Descent + 3,
+                SKTextAlign.Right, font, paint);
         }
-
-        return bitmap;
     }
 
-    private static string[] SplitNameText(string text, int maxWidth, SKFont paintFont, SKPaint paint)
+    private static string[] SplitNameText(string text, int maxWidth, SKFont font, SKPaint paint)
     {
-        var regex = NameSplitRegex();
-        var matches = regex.Matches(text);
+        var count = font.BreakText(text, maxWidth, paint);
+        if (count >= text.Length) return [text];
 
-        var currentLine = 0;
-        var lines = new StringBuilder[] { new(), new() };
-        foreach (Match match in matches)
-        {
-            var line = lines[currentLine];
-            paintFont.MeasureText(line + match.Value, out var bounds, paint);
-            if (bounds.Width > maxWidth) currentLine++;
-            if (currentLine >= 2)
-            {
-                lines[1].Append(match.Value);
-                break;
-            }
-
-            lines[currentLine].Append(match.Value);
-        }
-
-        // Adjust lines that are too long and add ellipsis
-        foreach (var line in lines)
-        {
-            paintFont.MeasureText(line.ToString(), out var textBounds, paint);
-            if (textBounds.Width <= maxWidth) continue;
-
-            while (textBounds.Width > maxWidth)
-            {
-                line.Remove(line.Length - 1, 1);
-                paintFont.MeasureText(line + "...", out textBounds, paint);
-            }
-
-            line.Append("...");
-        }
-
-        // Return not empty lines
-        return lines.Select(x => x.ToString()).Where(x => !string.IsNullOrEmpty(x)).ToArray();
+        var boundary = text.AsSpan(0, count).LastIndexOf(' ');
+        if (boundary <= 0) boundary = count;
+        return [text[..boundary], Ellipsize(text[boundary..].TrimStart(), maxWidth, font, paint)];
     }
 
-    [GeneratedRegex("([a-z0-9]+|[^a-z0-9])", RegexOptions.IgnoreCase)]
-    private static partial Regex NameSplitRegex();
-
-    private async Task<SKBitmap> GenerateShopSectionImage(ShopSection section, SKBitmap templateBitmap)
+    private static string Ellipsize(string text, float maxWidth, SKFont font, SKPaint paint)
     {
-        return null;
-    }
-
-    private async Task<SKBitmap> GenerateSectionLocaleTemplate(ShopSection section, SKBitmap templateBitmap,
-        ShopSectionLocationData sectionLocationData)
-    {
-        return null;
-    }
-
-    private async Task<(ShopSectionLocationData, SKBitmap)> GenerateSectionTemplate(ShopSection section)
-    {
-        return (null, null);
+        if (font.MeasureText(text, paint) <= maxWidth) return text;
+        const string suffix = "...";
+        var count = font.BreakText(text, Math.Max(0, maxWidth - font.MeasureText(suffix, paint)), paint);
+        return string.Concat(text.AsSpan(0, count).TrimEnd(), suffix);
     }
 }

@@ -1,22 +1,19 @@
-﻿using Microsoft.Extensions.Caching.Memory;
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace EasyFortniteStats_ImageApi;
 
-public class ImageUtils
+public static class ImageUtils
 {
     public static readonly SKSamplingOptions Resize = new(SKFilterMode.Linear, SKMipmapMode.Nearest);
     public static readonly SKSamplingOptions Logo = new(SKCubicResampler.Mitchell);
 
-    private static readonly ILogger Logger =
-        LoggerFactory.Create(builder => builder.AddConsole()).CreateLogger<ImageUtils>();
-
-    public static void BitmapPostEvictionCallback(object key, object? value, EvictionReason reason, object? state)
+    public static SKData EncodePng(SKBitmap bitmap, bool gradientsOnly = false)
     {
-        Logger.LogDebug("MemoryCache: Disposing {Key} | Reason: {Reason}", key, reason);
-        if (value is null) return;
-        var bmp = (SKBitmap)value;
-        bmp.Dispose();
+        // A single row filter avoids the cost of trying all five. Flat UI uses fewer bytes unfiltered.
+        var filter = gradientsOnly ? SKPngEncoderFilterFlags.None : SKPngEncoderFilterFlags.Paeth;
+        using var pixels = bitmap.PeekPixels();
+        return pixels.Encode(new SKPngEncoderOptions(filter, 5))
+            ?? throw new InvalidOperationException("PNG encoding failed.");
     }
 
     public static async Task<SKBitmap> GenerateDiscordBox(SharedAssets assets, string username,
@@ -24,14 +21,9 @@ public class ImageUtils
     {
         var segoeFont = await assets.GetFont("Assets/Fonts/Segoe.ttf"); // don't dispose
 
-        using var discordTagTextPaint = new SKPaint();
-        using var discordTagTextPaintFont = new SKFont();
-        discordTagTextPaint.IsAntialias = true;
-        discordTagTextPaint.Color = SKColors.White;
-        discordTagTextPaintFont.Typeface = segoeFont;
-        discordTagTextPaintFont.Size = 25 * resizeFactor;
-
-        discordTagTextPaintFont.MeasureText(username, out var discordTagTextBounds, discordTagTextPaint);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        using var font = new SKFont(segoeFont, 25 * resizeFactor);
+        font.MeasureText(username, out var discordTagTextBounds, paint);
 
         var imageInfo = new SKImageInfo(
             (int)Math.Min(discordTagTextBounds.Width + (10 + 2 * 15 + 50) * resizeFactor, 459 * resizeFactor),
@@ -52,21 +44,16 @@ public class ImageUtils
         var logoX = (int)(10f * resizeFactor);
         var logoY = (int)((imageInfo.Height - logoResizeHeight) / 2f);
 
-        using var drawdiscordLogoPaint = new SKPaint();
-        drawdiscordLogoPaint.IsAntialias = true;
-        canvas.DrawBitmap(discordLogoBitmap, SKRect.Create(logoX, logoY, logoResizeWidth, logoResizeHeight), Logo, drawdiscordLogoPaint);
+        canvas.DrawBitmap(discordLogoBitmap, SKRect.Create(logoX, logoY, logoResizeWidth, logoResizeHeight), Logo);
 
-        while (discordTagTextBounds.Width + (10 + 2 * 15 + 50) * resizeFactor > imageInfo.Width)
+        while (font.Size > 1 && discordTagTextBounds.Width + 90 * resizeFactor > imageInfo.Width)
         {
-            discordTagTextPaintFont.Size--;
-            discordTagTextPaintFont.MeasureText(username, out discordTagTextBounds, discordTagTextPaint);
+            font.Size--;
+            font.MeasureText(username, out discordTagTextBounds, paint);
         }
 
-        canvas.DrawAlignedText(
-            username,
-            new SKPoint((10 + 15) * resizeFactor + logoResizeWidth, imageInfo.Height / 2f), discordTagTextPaintFont,
-            discordTagTextPaint,
-            verticalAlignment: VerticalTextAlignment.Center);
+        canvas.DrawText(username, 25 * resizeFactor + logoResizeWidth,
+            imageInfo.Height / 2f - discordTagTextBounds.MidY, SKTextAlign.Left, font, paint);
 
         return bitmap;
     }
@@ -91,28 +78,17 @@ public class ImageUtils
         return rotatedBitmap;
     }
 
-    public static SKBitmap GenerateRarityStripe(int width, SKColor rarityColor)
+    public static void DrawRarityStripe(SKCanvas canvas, int width, int top, SKColor color)
     {
-        var imageInfo = new SKImageInfo(width, 14);
-        var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        using var paint = new SKPaint();
-        paint.IsAntialias = true;
-        paint.Color = rarityColor;
-        paint.Style = SKPaintStyle.Fill;
-
-        using var pathBuilder = new SKPathBuilder();
-        pathBuilder.MoveTo(0, imageInfo.Height - 5);
-        pathBuilder.LineTo(imageInfo.Width, 0);
-        pathBuilder.LineTo(imageInfo.Width, imageInfo.Height - 6);
-        pathBuilder.LineTo(0, imageInfo.Height);
-        pathBuilder.Close();
-        using var path = pathBuilder.Detach();
-
+        using var paint = new SKPaint { IsAntialias = true, Color = color };
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(0, top + 9);
+        builder.LineTo(width, top);
+        builder.LineTo(width, top + 8);
+        builder.LineTo(0, top + 14);
+        builder.Close();
+        using var path = builder.Detach();
         canvas.DrawPath(path, paint);
-
-        return bitmap;
     }
 
     public static SKBitmap GenerateItemCardOverlay(int width, SKBitmap? icon = null)

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using EasyFortniteStats_ImageApi.Models;
 using SkiaSharp;
 
 namespace EasyFortniteStats_ImageApi;
@@ -24,8 +25,12 @@ public sealed class SharedAssets : IDisposable
 
         ObjectDisposedException.ThrowIf(_disposed, this);
         var lazyBitmap = _bitmaps.GetOrAdd(path, static assetPath =>
-            new Lazy<SKBitmap?>(() => File.Exists(assetPath) ? SKBitmap.Decode(assetPath) : null,
-                LazyThreadSafetyMode.ExecutionAndPublication));
+            new Lazy<SKBitmap?>(() =>
+            {
+                var bitmap = File.Exists(assetPath) ? SKBitmap.Decode(assetPath) : null;
+                bitmap?.SetImmutable();
+                return bitmap;
+            }, LazyThreadSafetyMode.ExecutionAndPublication));
         try
         {
             return ValueTask.FromResult(lazyBitmap.Value);
@@ -36,6 +41,23 @@ public sealed class SharedAssets : IDisposable
                 .Remove(new KeyValuePair<string, Lazy<SKBitmap?>>(path, lazyBitmap));
             throw;
         }
+    }
+
+    public async ValueTask<SKBitmap> GetLockerOverlay(SourceType source)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!Enum.IsDefined(source)) source = SourceType.Other;
+        var key = $"overlay:{source}";
+        if (_bitmaps.TryGetValue(key, out var cached)) return cached.Value!;
+
+
+        var icon = source == SourceType.Other ? null : await GetBitmap($"Assets/Images/Locker/Source/{source}.png");
+        return _bitmaps.GetOrAdd(key, static (_, icon) => new Lazy<SKBitmap?>(() =>
+        {
+            var bitmap = ImageUtils.GenerateItemCardOverlay(256, icon);
+            bitmap.SetImmutable();
+            return bitmap;
+        }), icon).Value!;
     }
 
     public ValueTask<SKTypeface> GetFont(string path)
