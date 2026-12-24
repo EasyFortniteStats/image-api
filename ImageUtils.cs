@@ -7,6 +7,14 @@ public static class ImageUtils
     public static readonly SKSamplingOptions Resize = new(SKFilterMode.Linear, SKMipmapMode.Nearest);
     public static readonly SKSamplingOptions Logo = new(SKCubicResampler.Mitchell);
 
+    public static SKBitmap? DecodeArtwork(byte[] bytes)
+    {
+        // SkiaSharp's byte-array overload can pass a null codec to Decode for invalid artwork.
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var codec = SKCodec.Create(stream);
+        return codec is null ? null : SKBitmap.Decode(codec);
+    }
+
     public static SKData EncodePng(SKBitmap bitmap, bool gradientsOnly = false)
     {
         // A single row filter avoids the cost of trying all five. Flat UI uses fewer bytes unfiltered.
