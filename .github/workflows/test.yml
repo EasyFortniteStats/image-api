@@ -2,7 +2,7 @@ name: Image API tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'maintenance/*.x']
   pull_request:
   workflow_dispatch:
 
@@ -29,6 +29,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: Test release aliases
+        run: bash .github/test-release-aliases.sh
       - name: Compile Image API
         run: dotnet build EasyFortniteStats-ImageApi.csproj --configuration Release
       - name: Run integration tests

@@ -13,27 +13,42 @@ This api isn't intended to be used in any other Discord related projects. Also c
 
 ## Releases
 
-Pull requests, pushes to `main` and manual runs validate the Docker build.
-To publish, push a version tag on the tested commit. The workflow rejects
-invalid `v*` tags before building.
+Develop on `main` and target it with feature PRs. Version the Image API
+independently of the bot. Use patch versions for fixes, minor versions for
+backward-compatible additions and major versions for breaking API changes.
 
-| Git tag example | Image tags | GitHub release |
+The legacy bot uses Image API 1.x. Pin its deployment to the digest of
+`1.0.0` before rolling out breaking changes. Test the new bot against a
+separately pinned `2.0.0-beta.1` once the breaking changes are ready.
+
+Push one tag at a time on a tested commit. Pull requests, branch pushes to
+`main` and `maintenance/*.x`, and manual runs only validate the image.
+
+| Git tag in publication order | Docker tags besides the commit SHA | GitHub release |
 | --- | --- | --- |
-| `v1.2.3-beta.1` | `1.2.3-beta.1`, `beta`, `sha-<short SHA>` | Prerelease |
-| `v1.2.3` | `1.2.3`, `1.2`, `stable`, `latest`, `sha-<short SHA>` | Stable |
+| `v1.0.0` | `1.0.0`, `1.0`, `1`, `stable`, `latest` | Latest |
+| `v2.0.0-beta.1` | `2.0.0-beta.1`, `beta` | Prerelease |
+| `v2.0.0` | `2.0.0`, `2.0`, `2`, `stable`, `latest` | Latest |
+| `v1.0.1` | `1.0.1`, `1.0`, `1` | Maintenance |
+
+Each alias follows the highest matching Git tag. A newer minor release keeps
+its major alias when an older minor receives a patch. Retry failed releases
+before publishing further tags. Use only `vMAJOR.MINOR.PATCH` or
+`vMAJOR.MINOR.PATCH-beta.N`. For example, after testing a commit on main,
 
 ```sh
-git tag v1.2.3-beta.1 HEAD
-git push origin v1.2.3-beta.1
-# To release the same revision as stable
-git tag v1.2.3 'v1.2.3-beta.1^{commit}'
-git push origin v1.2.3
+git fetch origin --tags
+git tag -a v2.0.0-beta.1 origin/main -m "Image API 2.0.0 beta 1"
+git push origin v2.0.0-beta.1
 ```
 
-The workflow publishes `ghcr.io/easyfortnitestats/image-api` for
-`linux/amd64` using the repository's `GITHUB_TOKEN`. Pin the digest from
-the Actions run summary for deployment.
+Create a maintenance branch only when an older line needs a fix. For the
+first 1.x backport, branch from `v1.0.0` with
+`git switch -c maintenance/1.x v1.0.0`. Apply and test the fix there,
+then tag the tested commit as `v1.0.1`.
 
-The old `beta` and `stable` branches still contain their own Docker Hub
-workflow until retired. Stop pushing to them and remove this repository's
-access to the old Docker Hub credentials when switching over.
+The workflow publishes `ghcr.io/easyfortnitestats/image-api` for
+`linux/amd64`, including a `sha-<short SHA>` tag. Use the digest from the
+Actions summary in each deployment. The old `beta` and `stable` branches
+publish to Docker Hub. Avoid pushing to them and retire their credentials
+once all consumers have migrated.

@@ -5,14 +5,14 @@ permissions:
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'maintenance/*.x' ]
     tags: [ 'v*' ]
   pull_request:
     types: [ opened, reopened, synchronize ]
   workflow_dispatch:
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref_type == 'tag' && 'publish' || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
@@ -53,6 +53,8 @@ jobs:
   docker:
     needs: release-info
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      latest: ${{ steps.aliases.outputs.latest }}
     permissions:
       contents: read
       packages: write
@@ -64,6 +66,13 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ needs.release-info.outputs.is_release == 'true' && '0' || '1' }}
+
+      - name: Select release aliases
+        id: aliases
+        if: needs.release-info.outputs.is_release == 'true'
+        shell: bash
+        run: git tag --sort=-version:refname | bash .github/release-aliases.sh "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Setup Blacksmith Builder
         uses: useblacksmith/setup-docker-builder@v2.4.0
@@ -85,12 +94,13 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: |
-            type=raw,value=latest,enable=${{ needs.release-info.outputs.channel == 'stable' }}
-            type=raw,value=stable,enable=${{ needs.release-info.outputs.channel == 'stable' }}
-            type=raw,value=beta,enable=${{ needs.release-info.outputs.channel == 'beta' }}
+            type=raw,value=latest,enable=${{ steps.aliases.outputs.latest == 'true' }}
+            type=raw,value=stable,enable=${{ steps.aliases.outputs.latest == 'true' }}
+            type=raw,value=beta,enable=${{ steps.aliases.outputs.beta == 'true' }}
             type=sha,prefix=sha-
             type=semver,pattern={{version}},enable=${{ needs.release-info.outputs.is_release == 'true' }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.release-info.outputs.channel == 'stable' }}
+            type=semver,pattern={{major}},enable=${{ steps.aliases.outputs.major == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.aliases.outputs.minor == 'true' }}
 
       - name: Build and push
         id: build
@@ -127,4 +137,5 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ needs.release-info.outputs.channel }} ${{ needs.release-info.outputs.version }}
           prerelease: ${{ needs.release-info.outputs.channel == 'beta' }}
+          make_latest: ${{ needs.docker.outputs.latest }}
           generate_release_notes: true
