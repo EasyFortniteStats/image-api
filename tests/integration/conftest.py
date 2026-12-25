@@ -15,7 +15,7 @@ import pytest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DLL = ROOT / "bin/Release/net10.0/EasyFortniteStats-ImageApi.dll"
+DEFAULT_DLL = ROOT / "bin/Release/net11.0/EasyFortniteStats-ImageApi.dll"
 FONT_NAMES = (
     "Segoe.ttf",
     "Poppins.ttf",
