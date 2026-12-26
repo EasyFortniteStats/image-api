@@ -19,6 +19,22 @@ def render(
     return image
 
 
+def assert_footer(image: Image.Image, height: int | None = None) -> None:
+    # The white domain is offset by half the combined logo and gap width.
+    height = height or max(32, round(image.width * 80 / 1505))
+    band = image.crop((0, image.height - height, image.width, image.height))
+    visible = band.convert("L")
+    if "A" in band.getbands():
+        # Transparent PNG corners can contain arbitrary RGB values.
+        visible = ImageChops.multiply(visible, band.getchannel("A"))
+    bounds = ImageChops.subtract(visible, Image.new("L", band.size, 210)).getbbox()
+    assert bounds is not None
+    left, top, right, bottom = bounds
+    assert left < image.width // 2 < right
+    assert 0.5 * height < left + right - image.width < height
+    assert 0 < top < bottom < height
+
+
 @pytest.mark.parametrize("key", [None, "invalid"])
 def test_authentication_precedes_model_validation(
     api: httpx.Client, key: str | None
@@ -111,10 +127,28 @@ def test_cached_stats_template_keeps_players_separate(
     first = render(api, "/stats", stats)
     other = render(api, "/stats", {**stats, "playerName": "Alex"})
     again = render(api, "/stats", stats)
-    assert first.size == (1505, 777)
+    assert first.size == (1505, 807)
+    assert_footer(first)
     changes = ImageChops.difference(first, other).getbbox(alpha_only=False)
     assert changes is not None and changes[3] < 159
     assert first == again
+
+
+def test_only_verified_stats_show_the_discord_handle(
+    api: httpx.Client, stats: dict[str, object]
+) -> None:
+    stats.update(teams=stats["overall"], playerName="W" * 16)
+    unverified = render(api, "/stats", stats)
+    stats["userName"] = "w" * 32
+    assert render(api, "/stats", stats) == unverified
+
+    stats["isVerified"] = True
+    verified = render(api, "/stats", stats)
+    stats["userName"] = "w" * 31 + "m"
+    changed = render(api, "/stats", stats)
+    bounds = ImageChops.difference(verified, changed).getbbox(alpha_only=False)
+    assert bounds is not None and bounds[3] < 159
+    assert_footer(verified)
 
 
 def test_custom_background_does_not_replace_default(
@@ -148,7 +182,8 @@ def test_competitive_stats_without_teams(
         "powerRanking": "456",
     }
     image = render(api, "/stats?type=Competitive", stats)
-    assert image.size == (1505, 624)
+    assert image.size == (1505, 654)
+    assert_footer(image)
 
 
 @pytest.fixture
@@ -181,7 +216,8 @@ def test_locker_preserves_item_order_across_rows(
     middle = [{**ITEM, "id": str(i)} for i in range(4)]
     locker["items"] = [first, *middle, last]
     normal = render(api, "/locker", locker, "JPEG")
-    assert normal.size == (1480, 938)
+    assert normal.size == (1480, 913)
+    assert_footer(normal)
     locker["items"] = [last, *middle, first]
     swapped = render(api, "/locker", locker, "JPEG")
     # Only the first card in each row should change.
@@ -259,7 +295,8 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
         ],
     }
     public = render(api, "/shop", shop)
-    assert public.size == (2492, 1015)
+    assert public.size == (2492, 1047)
+    assert_footer(public)
     assert render(api, "/shop", {**shop, "date": "Heute"}) != public
     assert render(api, "/shop", {**shop, "title": "Store"}) != public
     creator = render(
@@ -268,6 +305,23 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
     assert creator != public
     assert render(api, "/shop", shop) == public
     assert requests == ["/item.png"]
+
+
+def test_long_shop_name_preserves_adjacent_card_and_price(
+    api: httpx.Client, artwork: tuple[str, list[str]]
+) -> None:
+    origin, _ = artwork
+    entry = shop_entry(origin + "/item.png")
+    section = {"id": "long", "name": "Daily", "entries": [entry, entry]}
+    short = render(api, "/shop/section", section)
+    long = {**entry, "name": "星の翼 ✨ INTERGALACTICSTORMCHASER LEGENDARY EDITION"}
+    section["entries"] = [long, entry]
+    wrapped = render(api, "/shop/section", section)
+    changes = ImageChops.difference(short, wrapped).getbbox(alpha_only=False)
+    assert changes is not None
+    left, top, right, bottom = changes
+    assert 0 < left < right < 256
+    assert 350 < top < bottom < 425
 
 
 def test_shop_section_stacks_half_cards_and_shares_artwork(
@@ -287,7 +341,8 @@ def test_shop_section_stacks_half_cards_and_shares_artwork(
         jobs = [pool.submit(render, api, "/shop/section", section) for _ in range(4)]
         images = [job.result() for job in jobs]
     image = images[0]
-    assert image.size == (1096, 465)
+    assert image.size == (1096, 523)
+    assert_footer(image)
     assert all(other == image for other in images[1:])
     alpha = image.getchannel("A")
     # The first column has a gap between cards. The second spans both rows.

@@ -24,48 +24,6 @@ public static class ImageUtils
             ?? throw new InvalidOperationException("PNG encoding failed.");
     }
 
-    public static async Task<SKBitmap> GenerateDiscordBox(SharedAssets assets, string username,
-        float resizeFactor = 1.0f)
-    {
-        var segoeFont = await assets.GetFont("Assets/Fonts/Segoe.ttf"); // don't dispose
-
-        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        using var font = new SKFont(segoeFont, 25 * resizeFactor);
-        font.MeasureText(username, out var discordTagTextBounds, paint);
-
-        var imageInfo = new SKImageInfo(
-            (int)Math.Min(discordTagTextBounds.Width + (10 + 2 * 15 + 50) * resizeFactor, 459 * resizeFactor),
-            (int)(62 * resizeFactor));
-        var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        var discordBoxR = 15 * resizeFactor;
-        using var discordBoxPaint = new SKPaint();
-        discordBoxPaint.IsAntialias = true;
-        discordBoxPaint.Color = new SKColor(88, 101, 242);
-        canvas.DrawRoundRect(0, 0, imageInfo.Width, imageInfo.Height, discordBoxR, discordBoxR, discordBoxPaint);
-
-        var logoResizeWidth = (int)(50 * resizeFactor);
-        var discordLogoBitmap = await assets.GetBitmap("Assets/Images/DiscordLogo.png"); // don't dispose
-        // get height with the same aspect ratio
-        var logoResizeHeight = (int)(discordLogoBitmap!.Height * (logoResizeWidth / (float)discordLogoBitmap.Width));
-        var logoX = (int)(10f * resizeFactor);
-        var logoY = (int)((imageInfo.Height - logoResizeHeight) / 2f);
-
-        canvas.DrawBitmap(discordLogoBitmap, SKRect.Create(logoX, logoY, logoResizeWidth, logoResizeHeight), Logo);
-
-        while (font.Size > 1 && discordTagTextBounds.Width + 90 * resizeFactor > imageInfo.Width)
-        {
-            font.Size--;
-            font.MeasureText(username, out discordTagTextBounds, paint);
-        }
-
-        canvas.DrawText(username, 25 * resizeFactor + logoResizeWidth,
-            imageInfo.Height / 2f - discordTagTextBounds.MidY, SKTextAlign.Left, font, paint);
-
-        return bitmap;
-    }
-
     private static SKBitmap RotateBitmap(SKBitmap bitmap, float angle)
     {
         var radians = MathF.PI * angle / 180;

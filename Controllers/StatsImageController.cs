@@ -71,9 +71,9 @@ public class StatsImageController(IMemoryCache cache, AsyncKeyedLocker<string> n
 
     private async Task<SKBitmap> GenerateTemplate(Stats stats, StatsType type)
     {
-        var imageInfo = type == StatsType.Competitive
-            ? new SKImageInfo(1505, 624)
-            : new SKImageInfo(1505, 777);
+        const int width = 1505;
+        var contentHeight = type == StatsType.Competitive ? 574 : 727;
+        var imageInfo = new SKImageInfo(width, contentHeight + ImageBranding.FooterHeight(width));
 
         var bitmap = new SKBitmap(imageInfo);
         using var canvas = new SKCanvas(bitmap);
@@ -213,6 +213,9 @@ public class StatsImageController(IMemoryCache cache, AsyncKeyedLocker<string> n
             canvas.DrawAlignedText("K/D", new SKPoint(1115, 644), titleFont, titlePaint);
         }
 
+        using var frame = new SKRoundRect(imageInfo.Rect, 50);
+        canvas.ClipRoundRect(frame, antialias: true);
+        await ImageBranding.DrawFooter(canvas, assets, width, imageInfo.Height);
         return bitmap;
     }
 
@@ -222,7 +225,6 @@ public class StatsImageController(IMemoryCache cache, AsyncKeyedLocker<string> n
         var fortniteFont = await assets.GetFont("Assets/Fonts/Fortnite.ttf");
         var segoeFont = await assets.GetFont("Assets/Fonts/Segoe.ttf");
         using var white = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        using var nameFont = new SKFont(segoeFont, 64);
         using var valueFont = new SKFont(fortniteFont, 35);
 
         void DrawValues(StatsEntry entry, int x, int y, string? placement = null)
@@ -240,17 +242,8 @@ public class StatsImageController(IMemoryCache cache, AsyncKeyedLocker<string> n
             await assets.GetBitmap($"Assets/Images/Stats/InputTypes/{stats.InputType}.png"); // don't dispose
         canvas.DrawBitmap(inputIcon, 50, 50, SKSamplingOptions.Default);
 
-        var playerNameWidth = nameFont.MeasureText(stats.PlayerName, out var nameBounds, white);
-        canvas.DrawText(stats.PlayerName, 159, 58 - nameBounds.Top, SKTextAlign.Left, nameFont, white);
-
-        if (stats.IsVerified)
-        {
-            var verifiedIcon = await assets.GetBitmap("Assets/Images/Stats/Verified.png"); // don't dispose
-            canvas.DrawBitmap(verifiedIcon, 159 + playerNameWidth + 5, 47, SKSamplingOptions.Default);
-
-            using var discordBoxBitmap = await ImageUtils.GenerateDiscordBox(assets, stats.UserName ?? "???#0000");
-            canvas.DrawBitmap(discordBoxBitmap, bitmap.Width - 50 - discordBoxBitmap.Width, 39, SKSamplingOptions.Default);
-        }
+        await ImageBranding.DrawIdentity(canvas, assets, stats.PlayerName, stats.IsVerified ? stats.UserName : null,
+            159, 63, bitmap.Width - 209, 54, stats.IsVerified);
 
         if (type == StatsType.Competitive)
         {

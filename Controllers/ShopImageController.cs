@@ -20,7 +20,6 @@ public class ShopImageController(
 {
     // Constants
     private const int HORIZONTAL_PADDING = 100;
-    private const int BOTTOM_PADDING = 100;
     private const int HEADER_HEIGHT = 450;
     private const int COLUMN_SPACE = 100;
     private const int CARDS_PER_SECTION = 4;
@@ -134,7 +133,7 @@ public class ShopImageController(
 
     private static (int Width, int Height, int Rows) GetLayout(int count, bool singleSection)
     {
-        if (singleSection) return (SECTION_WIDTH, SECTION_HEIGHT, 1);
+        if (singleSection) return (SECTION_WIDTH, SECTION_HEIGHT + ImageBranding.FooterHeight(SECTION_WIDTH), 1);
 
         var best = float.MaxValue;
         (int, int, int) layout = default;
@@ -142,7 +141,7 @@ public class ShopImageController(
         {
             var width = HORIZONTAL_PADDING * 2 + columns * SECTION_WIDTH + (columns - 1) * COLUMN_SPACE;
             var rows = (count + columns - 1) / columns;
-            var height = HEADER_HEIGHT + rows * SECTION_HEIGHT + (rows - 1) * CARD_SPACE + BOTTOM_PADDING;
+            var height = HEADER_HEIGHT + rows * SECTION_HEIGHT + (rows - 1) * CARD_SPACE + ImageBranding.FooterHeight(width);
             var diff = Math.Abs((float)width / height - 1);
             if (diff >= best) break;
             best = diff;
@@ -244,6 +243,10 @@ public class ShopImageController(
 
         canvas.DrawBitmap(templateBitmap, 0, 0, SKSamplingOptions.Default);
 
+        using var frame = new SKRoundRect(imageInfo.Rect, 50);
+        canvas.ClipRoundRect(frame, antialias: true);
+        await ImageBranding.DrawFooter(canvas, assets, imageInfo.Width, imageInfo.Height);
+
         if (shop is { CreatorCode: not null, CreatorCodeTitle: not null })
         {
             using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf"), TITLE_FONT_SIZE);
@@ -266,7 +269,7 @@ public class ShopImageController(
     {
         using var canvas = new SKCanvas(bitmap);
         using var white = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        var boldItalic = await assets.GetFont("Assets/Fonts/Fortnite-86BoldItalic.otf");
+        var boldItalic = await assets.DisplayFont();
         if (shop != null)
         {
             using var titleFont = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf"), TITLE_FONT_SIZE);
@@ -278,7 +281,9 @@ public class ShopImageController(
         }
 
         using var bannerFont = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-76BoldItalic.otf"), 17);
-        var medium = await assets.GetFont("Assets/Fonts/Fortnite-75Medium.otf");
+        var medium = await assets.MediumFont();
+        if (shop is null)
+            await ImageBranding.DrawFooter(canvas, assets, bitmap.Width, bitmap.Height);
         using var sectionFont = new SKFont(boldItalic, SECTION_NAME_FONT_SIZE);
         using var nameFont = new SKFont(medium, ENTRY_NAME_FONT_SIZE);
         using var priceFont = new SKFont(medium, ENTRY_PRICE_FONT_SIZE);
@@ -294,12 +299,10 @@ public class ShopImageController(
             {
                 var left = x + rect.Left;
                 var bottom = y + rect.Bottom;
-                var lines = SplitNameText(entry.Name, (int)rect.Width - 2 * CARD_PADDING, nameFont, white);
-                for (var i = 0; i < lines.Length; i++)
-                {
-                    var anchor = new SKPoint(left + 13, bottom - 72 - (lines.Length - 1 - i) * 33);
-                    canvas.DrawAlignedText(lines[i], anchor, nameFont, white);
-                }
+                var nameWidth = rect.Width - 2 * CARD_PADDING;
+                var (first, last) = new ImageText(entry.Name, nameFont, white).WrapTitle(nameWidth);
+                first?.Draw(canvas, left + CARD_PADDING, bottom - 92, nameWidth, ENTRY_NAME_FONT_SIZE);
+                last.Draw(canvas, left + CARD_PADDING, bottom - 60, nameWidth, ENTRY_NAME_FONT_SIZE);
 
                 var priceX = left + 13 + 22 + 8;
                 var baseline = bottom - 8 - descent;
@@ -325,7 +328,7 @@ public class ShopImageController(
         creatorCodeTitle = $" {creatorCodeTitle} · ";
         creatorCode = $"{creatorCode} ";
 
-        using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-76Bold.otf"), 100);
+        using var font = new SKFont(await assets.BoldFont(), 100);
         using var titlePaint = new SKPaint { IsAntialias = true, Color = SKColors.Black };
         using var codePaint = new SKPaint { IsAntialias = true, Color = new SKColor(178, 165, 255) };
         float Measure() => font.MeasureText(creatorCodeTitle, titlePaint) + font.MeasureText(creatorCode, codePaint);
@@ -449,19 +452,14 @@ public class ShopImageController(
             canvas.DrawBitmap(image, SKRect.Create(x, y, width, height), ImageUtils.Resize);
         }
 
-        if (shopEntry.TextBackgroundColor != null || shopEntry.ImageType == "track")
-        {
-            var color = shopEntry.TextBackgroundColor is { } hex
-                ? ImageUtils.ParseColor(hex)
-                : SKColors.Black.WithAlpha(204);
-            var stop = shopEntry.TextBackgroundColor != null ? .7f : .6f;
-            using var shadow = new SKPaintSafe { IsAntialias = true, IsDither = true };
-            shadow.Shader = SKShader.CreateLinearGradient(
-                new SKPoint(imageInfo.Width / 2f, imageInfo.Height),
-                new SKPoint(imageInfo.Width / 2f, imageInfo.Height * stop),
-                [color, color.WithAlpha(0)], [0, 1], SKShaderTileMode.Clamp);
-            canvas.DrawRect(imageInfo.Rect, shadow);
-        }
+        // Keep both title lines legible over light artwork.
+        var shade = shopEntry.TextBackgroundColor is { } hex
+            ? ImageUtils.ParseColor(hex)
+            : new SKColor(10, 23, 58);
+        using var shadow = new SKPaintSafe { IsAntialias = true, IsDither = true };
+        shadow.Shader = SKShader.CreateLinearGradient(new(0, imageInfo.Height), new(0, imageInfo.Height - 160),
+            [shade, shade.WithAlpha(200), shade.WithAlpha(0)], [0, .52f, 1], SKShaderTileMode.Clamp);
+        canvas.DrawRect(imageInfo.Rect, shadow);
 
         // Draw V-Bucks icon
         var vbucksBitmap = await assets.GetBitmap("Assets/Images/Shop/vbucks_icon.png"); // don't dispose
@@ -470,20 +468,10 @@ public class ShopImageController(
         if (shopEntry.IsSpecial)
         {
             using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
-            using var font = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-74Regular.otf"), 35);
+            using var font = new SKFont(await assets.RegularFont(), 35);
             canvas.DrawText("+", imageInfo.Width - 18, imageInfo.Height - font.Metrics.Descent + 3,
                 SKTextAlign.Right, font, paint);
         }
-    }
-
-    private static string[] SplitNameText(string text, int maxWidth, SKFont font, SKPaint paint)
-    {
-        var count = font.BreakText(text, maxWidth, paint);
-        if (count >= text.Length) return [text];
-
-        var boundary = text.AsSpan(0, count).LastIndexOf(' ');
-        if (boundary <= 0) boundary = count;
-        return [text[..boundary], Ellipsize(text[boundary..].TrimStart(), maxWidth, font, paint)];
     }
 
     private static string Ellipsize(string text, float maxWidth, SKFont font, SKPaint paint)

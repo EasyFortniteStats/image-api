@@ -11,6 +11,11 @@ This api isn't intended to be used in any other Discord related projects. Also c
 - Educational use
 - Open source projects (with credit)
 
+## Image branding
+
+Locker, stats and shop images share a centered footer with the bot logo and `EasyFnStats.com`.
+The renderer reserves space for the footer before sizing the image for Discord.
+
 ## Releases
 
 Develop on `main` and target it with feature PRs. Version the Image API
