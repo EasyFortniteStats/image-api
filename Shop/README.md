@@ -19,24 +19,6 @@ For `POST /shop`, send both `creatorCodeTitle` (the localized label) and `creato
 
 Full shops and layouts share a centered footer with the bot logo and `EasyFnStats.com`.
 
-## Render examples
-
-These two layout previews use the section textures assigned by Epic on December 26, 2026.
-
-![DC Titans with the snowy scene behind the heading and offer cards](examples/dc-titans.jpg)
-
-![The Sidekick Squad with the seasonal wrapping paper background](examples/sidekick-squad.jpg)
-
-### Earlier examples
-
-These two `POST /shop/layout` responses use the same two Winterfest rows. The personalized request adds a custom background and marks The Sleigh Team Bundle and AJ1 Mid 'Holidays' as owned.
-
-| Public layout | Personalized layout |
-| --- | --- |
-| ![Winterfest with prices and a bundle discount](examples/winterfest.jpg) | ![Winterfest with mint outlines and two Owned labels](examples/winterfest-owned.jpg) |
-
-The [full shop preview](examples/full-shop.jpg) shows all 397 offers from the December 24, 2026 snapshot. The [Game Time Glory detail](examples/game-time.jpg) and [previous v4 render](examples/game-time-v4.jpg) show the same six offers cropped from `POST /shop` responses.
-
 ## Image size and delivery
 
 Send `Accept: image/jpeg` for mobile delivery. JPEG uses quality 89 and an opaque background. Existing callers without a format preference still receive PNG with transparent outer corners. Store the file using the extension that matches the response type.
