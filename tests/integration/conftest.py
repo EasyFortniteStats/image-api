@@ -17,7 +17,6 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DLL = ROOT / "bin/Release/net11.0/EasyFortniteStats-ImageApi.dll"
 FONT_NAMES = (
-    "Segoe.ttf",
     "Poppins.ttf",
     "Fortnite.ttf",
     "Fortnite-74Regular.otf",
@@ -44,7 +43,13 @@ def prepare_assets(root: Path, output: Path) -> None:
 
     maps = root / "data/images/map"
     maps.mkdir(parents=True)
-    Image.new("RGB", (512, 512), "black").save(maps / "test.png")
+    terrain = Image.new("RGB", (512, 512), "black")
+    terrain.save(maps / "test.png")
+    # Mark Last Point and Banana Sands on the terrain to check the close-up crop.
+    terrain.paste("blue", (40, 205, 43, 209))
+    terrain.paste("blue", (106, 75, 110, 78))
+    terrain.save(maps / "coast.png")
+    (maps / "invalid.png").write_bytes(b"invalid")
 
 
 def wait_for_api(process: subprocess.Popen[bytes], log: Path) -> str:

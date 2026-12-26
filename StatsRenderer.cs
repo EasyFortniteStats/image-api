@@ -168,7 +168,7 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
             return;
         }
         var fraction = Math.Clamp(rank.Progress, 0, 1);
-        Bar(x, y + 24, width - 74, fraction, new SKColor(44, 178, 255), new SKColor(107, 249, 255));
+        ProgressTrack.Rank.Draw(canvas, x, y + 24, width - 74, fraction);
         Text($"{(int)(fraction * 100)}%", x + width, y + 24, 27, _bold, White, 64, SKTextAlign.Right);
     }
 
@@ -177,8 +177,8 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
         Text("Battle Pass level", x, y - 30, 27, _medium, Ice, width);
         var level = (int)stats.BattlePassLevel;
         var advance = Text(level.ToString(), x, y + 27, 42, _bold, White, width / 2);
-        Bar(x + advance + 22, y + 27, width - advance - 22, stats.BattlePassLevel - level,
-            new SKColor(255, 230, 76), new SKColor(255, 167, 53));
+        ProgressTrack.BattlePass.Draw(canvas, x + advance + 22, y + 27, width - advance - 22,
+            stats.BattlePassLevel - level);
     }
 
     private void DrawBubbles(List<Mode> modes, SKRect area)
@@ -305,21 +305,6 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
             Shader = SKShader.CreateLinearGradient(a, b, colors, stops, SKShaderTileMode.Clamp)
         };
         canvas.DrawPaint(paint);
-    }
-
-    private void Bar(float x, float y, float width, float progress, SKColor start, SKColor end)
-    {
-        using var track = new SKPaint { Color = White.WithAlpha(76), IsAntialias = true };
-        canvas.DrawRoundRect(x, y - 6, width, 12, 6, 6, track);
-        if (progress <= 0) return;
-        var fill = width * Math.Min(progress, 1);
-        using var paint = new SKPaintSafe
-        {
-            IsAntialias = true,
-            Shader = SKShader.CreateLinearGradient(new SKPoint(x, y), new SKPoint(x + fill, y),
-                [start, end], [0, 1], SKShaderTileMode.Clamp)
-        };
-        canvas.DrawRoundRect(x, y - 6, fill, 12, 6, 6, paint);
     }
 
     private void Crown(float x, float y, float size, SKColor color)
