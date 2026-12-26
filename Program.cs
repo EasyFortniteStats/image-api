@@ -9,6 +9,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddSingleton<SharedAssets>();
+builder.Services.AddSingleton<ShopRenderer>();
 builder.Services.AddHttpClient().ConfigureHttpClientDefaults(http =>
 {
     // Prevent unexpectedly large upstream images from being buffered in managed memory.
