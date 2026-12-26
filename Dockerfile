@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.19
+# syntax=docker/dockerfile:1.29
 
 # Match the web project's TargetFramework in both stages.
 ARG DOTNET_VERSION=11.0
