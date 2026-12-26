@@ -43,21 +43,19 @@ public sealed class SharedAssets : IDisposable
         }
     }
 
-    public async ValueTask<SKBitmap> GetLockerOverlay(SourceType source)
+    public SKBitmap? GetLockerIcon(SourceType source)
     {
+        if (source == SourceType.Other || !Enum.IsDefined(source)) return null;
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!Enum.IsDefined(source)) source = SourceType.Other;
-        var key = $"overlay:{source}";
-        if (_bitmaps.TryGetValue(key, out var cached)) return cached.Value!;
-
-
-        var icon = source == SourceType.Other ? null : await GetBitmap($"Assets/Images/Locker/Source/{source}.png");
-        return _bitmaps.GetOrAdd(key, static (_, icon) => new Lazy<SKBitmap?>(() =>
+        return _bitmaps.GetOrAdd($"source:{source}", static (_, type) => new Lazy<SKBitmap?>(() =>
         {
-            var bitmap = ImageUtils.GenerateItemCardOverlay(256, icon);
-            bitmap.SetImmutable();
-            return bitmap;
-        }), icon).Value!;
+            var path = $"Assets/Images/Locker/Source/{type}.png";
+            if (!File.Exists(path)) return null;
+            using var original = SKBitmap.Decode(path);
+            var icon = original?.Resize(new SKImageInfo(48, 48), ImageUtils.Resize);
+            icon?.SetImmutable();
+            return icon;
+        }), source).Value;
     }
 
     public ValueTask<SKTypeface> GetFont(string path, Func<SKTypeface>? fallback = null)

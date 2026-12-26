@@ -250,21 +250,73 @@ def test_locker_preserves_item_order_across_rows(
     middle = [{**ITEM, "id": str(i)} for i in range(4)]
     locker["items"] = [first, *middle, last]
     normal = render(api, "/locker", locker, "JPEG")
-    assert normal.size == (1480, 913)
+    assert normal.size == (1132, 1047)
     assert_blue_gradient(normal)
     assert_footer(normal)
     locker["items"] = [last, *middle, first]
     swapped = render(api, "/locker", locker, "JPEG")
-    # Only the first card in each row should change.
-    assert normal.crop((50, 183, 306, 496)) != swapped.crop((50, 183, 306, 496))
-    assert normal.crop((50, 521, 306, 834)) != swapped.crop((50, 521, 306, 834))
-    assert normal.crop((331, 183, 1430, 496)) == swapped.crop((331, 183, 1430, 496))
+    # Three columns, with the swapped items in opposing corners.
+    assert normal.crop((32, 144, 360, 528)) != swapped.crop((32, 144, 360, 528))
+    assert normal.crop((768, 576, 1104, 976)) != swapped.crop((768, 576, 1104, 976))
+    assert normal.crop((400, 144, 720, 976)) == swapped.crop((400, 144, 720, 976))
+
+
+@pytest.mark.parametrize("count", [1, 4, 8])
+def test_long_locker_labels_stay_inside_their_regions(
+    api: httpx.Client, locker: dict[str, object], count: int
+) -> None:
+    locker.update(playerName="W" * 16, userName="w" * 32, items=[ITEM] * count)
+    original = render(api, "/locker", locker, "JPEG")
+    for field, value in [("playerName", "W" * 15 + "M"), ("userName", "w" * 31 + "m")]:
+        changed = render(api, "/locker", {**locker, field: value}, "JPEG")
+        changes = ImageChops.difference(original, changed).getbbox()
+        assert changes is not None and changes[3] <= 160
+
+    title = "SUPERLONGUNBROKENITEMNAMEWITHNOSEPARATORS"
+    locker["items"] = [{**ITEM, "name": title}] + [ITEM] * (count - 1)
+    wrapped = render(api, "/locker", locker, "JPEG")
+    changes = ImageChops.difference(original, wrapped).getbbox()
+    # JPEG chroma subsampling can affect a pixel beyond a 16px block.
+    assert changes is not None and changes[1] > 144
+    if count > 1:
+        assert changes[2] <= (576 if count == 4 else 289)
+    assert_footer(wrapped, 71 if count == 1 else None)
+
+
+def test_unicode_locker_names(api: httpx.Client, locker: dict[str, object]) -> None:
+    locker.update(
+        playerName="صقر ツ", userName="René", items=[{**ITEM, "name": "星の翼"}]
+    )
+    image = render(api, "/locker", locker, "JPEG")
+    locker["userName"] = "Rene\u0301"
+    assert render(api, "/locker", locker, "JPEG") == image
+    locker["playerName"] = "عاصفة ツ"
+    assert render(api, "/locker", locker, "JPEG") != image
+
+
+def test_locker_export_includes_a_bounded_preview(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    locker["items"] = [ITEM] * 24
+    response = api.post("/locker?preview=true&lossless=true", json=locker)
+    assert response.status_code == 200
+    content_type = response.headers["content-type"]
+    assert content_type.startswith("multipart/mixed")
+    boundary = content_type.split("boundary=")[1].strip('"').encode()
+    _, full, thumbnail, _ = response.content.split(b"--" + boundary)
+    with Image.open(BytesIO(full.split(b"\r\n\r\n", 1)[1])) as original:
+        assert isinstance(original, JpegImagePlugin.JpegImageFile)
+        assert original.quantization[0] == [1] * 64
+        assert max(original.size) > 1600
+    with Image.open(BytesIO(thumbnail.split(b"\r\n\r\n", 1)[1])) as preview:
+        assert preview.format == "JPEG"
+        assert max(preview.size) == 1600
+        assert_footer(preview)
 
 
 def test_large_locker_lossless_overrides_page_quality(
     api: httpx.Client, locker: dict[str, object]
 ) -> None:
-    # 251 is the first page size for which the default JPEG quality drops below 100.
     locker["items"] = [{**ITEM, "id": str(i)} for i in range(251)]
     for query, maximum_quality in [("", False), ("?lossless=true", True)]:
         response = api.post("/locker" + query, json=locker)

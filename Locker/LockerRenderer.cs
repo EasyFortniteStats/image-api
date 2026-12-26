@@ -1,0 +1,180 @@
+using EasyFortniteStats_ImageApi.Models;
+using SkiaSharp;
+
+namespace EasyFortniteStats_ImageApi;
+
+internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypeface display, SKTypeface body)
+    : IDisposable
+{
+    private static readonly SKColor Ink = new(7, 18, 53);
+    private static readonly SKColor Ice = new(189, 225, 255);
+    private static readonly SKColor Gold = new(255, 227, 48);
+    private readonly SKPaint _fill = new() { IsAntialias = true };
+    private readonly SKPaint _text = new() { IsAntialias = true };
+    private readonly SKRoundRect _clip = new(SKRect.Create(grid.Card.Width, grid.Card.Height), 13);
+    private static readonly SKSamplingOptions Linear = new(SKFilterMode.Linear);
+    private readonly SKPaint _symbol = new() { IsAntialias = true };
+    private readonly SKFont _title = new(display, grid.WideCards ? 36 : 27);
+    private readonly SKFont _description = new(body, grid.WideCards ? 17 : 16);
+    private readonly SKFont _source = new(body, grid.WideCards ? 22 : 16);
+
+    public static async Task Draw(SKBitmap bitmap, LockerGrid grid, Locker locker, SharedAssets assets,
+        LockerArtwork artwork, CancellationToken token)
+    {
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Scale((float)bitmap.Width / grid.Width, (float)bitmap.Height / grid.Height);
+        using var renderer = new LockerRenderer(canvas, grid,
+            await assets.DisplayFont(), await assets.MediumFont());
+        await renderer.DrawFrame(locker, assets);
+
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 8, 16),
+            CancellationToken = token
+        };
+        // Workers only own one decoded icon each. The shared canvas is serial,
+        // and placement depends on the input index, never the download order.
+        await Parallel.ForAsync(0, grid.Count, options, async (index, ct) =>
+        {
+            var item = locker.Items[index];
+            using var icon = await artwork.Load(item, ct);
+            var background = await assets.GetBitmap($"Assets/Images/Locker/RarityBackgrounds/{item.Rarity}.png");
+            var source = assets.GetLockerIcon(item.SourceType);
+            ct.ThrowIfCancellationRequested();
+            lock (renderer)
+            {
+                renderer.DrawCard(index, item, icon, background, source);
+            }
+        });
+    }
+
+    private async Task DrawFrame(Locker locker, SharedAssets assets)
+    {
+        var w = grid.Width;
+        var h = grid.Height;
+        var header = grid.Header;
+        ImageBranding.DrawBackground(canvas, w, h);
+
+        var center = header / 2f;
+        var margin = grid.Margin;
+        var badge = header * .57f;
+        var lockerIcon = await assets.GetBitmap("Assets/Images/Locker/Icon.png");
+        using var filter = SKColorFilter.CreateBlendMode(Ink, SKBlendMode.SrcIn);
+        canvas.Save();
+        canvas.Translate(margin + badge * .13f, center);
+        canvas.Skew(-.18f, 0);
+        Rect(0, -badge / 2, badge, badge, Gold);
+        canvas.Restore();
+        _symbol.ColorFilter = filter;
+        Icon(lockerIcon, margin + badge * .63f, center, badge * .76f);
+        _symbol.ColorFilter = null;
+
+        var start = margin + badge * 1.5f;
+        await ImageBranding.DrawIdentity(canvas, assets, locker.PlayerName, locker.UserName,
+            start, center, w - start - margin, header * .52f);
+        await ImageBranding.DrawFooter(canvas, assets, w, h);
+    }
+
+    private void DrawCard(int index, LockerItem item, SKBitmap? icon, SKBitmap? background, SKBitmap? source)
+    {
+        var accent = SKColor.TryParse(item.RarityColor, out var color) ? color : Ice;
+        canvas.Save();
+        canvas.Translate(grid.Position(index));
+        canvas.ClipRoundRect(_clip, antialias: true);
+        if (background is null) Rect(0, 0, 256, 256, Ink);
+        else canvas.DrawBitmap(background, 0, 0, Linear);
+
+        var wide = grid.WideCards;
+        var hasSource = source != null || !string.IsNullOrWhiteSpace(item.Source);
+        var left = wide ? 262 : 10;
+        var width = wide ? 202 : 236;
+        _text.Color = SKColors.White;
+        var (first, last) = new ImageText(item.Name, _title, _text).WrapTitle(width);
+        var extra = first != null && !wide ? 23 : 0;
+        DrawArtwork(icon, extra);
+
+        canvas.Save();
+        if (wide)
+        {
+            canvas.Skew(-.095f, 0);
+            Rect(248, 0, 280, 244, accent);
+            Rect(254, 0, 280, 244, Ink);
+        }
+        else
+        {
+            canvas.Skew(0, -.04f);
+            Rect(0, 228 - extra, 256, 100 + extra, accent);
+            Rect(0, 234 - extra, 256, 100 + extra, Ink);
+        }
+        canvas.Restore();
+
+        var y = wide ? (hasSource ? 87 : 115) : (hasSource ? 250 : 258);
+        var line = first == null ? _title.Size : wide ? 31 : 22;
+        first?.Draw(canvas, left, y - line - 2, width, line, !wide);
+        last.Draw(canvas, left, y, width, line, !wide);
+        _text.Color = accent;
+        new ImageText(item.Description, _description, _text)
+            .Draw(canvas, left, y + (wide ? 34 : 23), width, _description.Size, !wide);
+        if (hasSource)
+        {
+            if (wide) Rect(262, 145, 202, 1, Ice.WithAlpha(70));
+            else Rect(0, 286, 256, 22, SKColors.White.WithAlpha(18));
+            DrawSource(item.Source, source, left, wide ? 175 : 297, width);
+        }
+        canvas.Restore();
+    }
+
+    private void DrawArtwork(SKBitmap? icon, int extra)
+    {
+        if (icon is null)
+        {
+            using var font = new SKFont(display, 140);
+            new ImageText("?", font, _text).Draw(canvas, 0, 116 - extra / 2f, 256, 140, true);
+            return;
+        }
+
+        // Portraits run off the lower edge. Float isolated equipment and
+        // emotes inside the stripe, without depending on localized type names.
+        if (icon.GetPixel(128, 255).Alpha > 0)
+            canvas.DrawBitmap(icon, 0, 0, Linear);
+        else
+            canvas.DrawBitmap(icon, grid.WideCards ? SKRect.Create(8, 10, 224, 224)
+                : SKRect.Create(19 + extra / 2f, 2, 218 - extra, 218 - extra), Linear);
+    }
+
+    private void DrawSource(string value, SKBitmap? icon, float x, float y, float width)
+    {
+        _text.Color = SKColors.White;
+        var text = new ImageText(value, _source, _text);
+        var size = _source.Size;
+        var gap = icon is null ? 0 : size * 1.52f;
+        var length = Math.Min(width - gap, text.Width);
+        if (!grid.WideCards) x += (width - length - gap) / 2;
+        if (icon != null) canvas.DrawBitmap(icon, SKRect.Create(x, y - size * .6f, size * 1.2f, size * 1.2f), Linear);
+        text.Draw(canvas, x + gap, y, length, size);
+    }
+
+    private void Rect(float x, float y, float width, float height, SKColor color)
+    {
+        _fill.Color = color;
+        canvas.DrawRect(x, y, width, height, _fill);
+    }
+
+    private void Icon(SKBitmap? image, float x, float y, float width)
+    {
+        if (image is null) return;
+        var height = image.Height * width / image.Width;
+        canvas.DrawBitmap(image, SKRect.Create(x - width / 2, y - height / 2, width, height), ImageUtils.Logo, _symbol);
+    }
+
+    public void Dispose()
+    {
+        _title.Dispose();
+        _description.Dispose();
+        _source.Dispose();
+        _clip.Dispose();
+        _symbol.Dispose();
+        _text.Dispose();
+        _fill.Dispose();
+    }
+}

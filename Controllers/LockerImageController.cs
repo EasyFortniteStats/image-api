@@ -1,10 +1,8 @@
-﻿using System.Net;
 using AsyncKeyedLock;
 using EasyFortniteStats_ImageApi.Models;
 using Microsoft.AspNetCore.Mvc;
 using SkiaSharp;
 
-// ReSharper disable InconsistentNaming
 namespace EasyFortniteStats_ImageApi.Controllers;
 
 [ApiController]
@@ -16,222 +14,76 @@ public class AccountImageController(
     ILogger<AccountImageController> logger)
     : ControllerBase
 {
-    private const string BASE_ITEM_IMAGE_PATH = "data/images/locker/items";
-
-    private static readonly IReadOnlyList<(int Count, int Quality)> QualityMapping = new List<(int, int)>
-    {
-        (250, 100),
-        (300, 98),
-        (325, 98),
-        (350, 97),
-        (400, 96),
-        (425, 95),
-        (450, 94),
-        (475, 94),
-        (500, 93),
-    };
-
     [HttpPost]
-    public async Task<IActionResult> Post(Locker locker, [FromQuery] bool? lossless, CancellationToken cancellationToken)
+    public async Task<IActionResult> Post(Locker locker, [FromQuery] bool? lossless,
+        [FromQuery] bool preview, CancellationToken cancellationToken)
     {
-        logger.LogInformation(
-            "Locker image request received | Name = {PlayerName} | Locale = {Locale} | Items = {Items}",
-            locker.PlayerName, locker.Locale, locker.Items.Length);
+        var count = locker.Items.Length;
+        if (count == 0 || locker.Items.Any(item => item is null ||
+                item.Id.AsSpan().ContainsAny('/', '\\') || item.Rarity.AsSpan().ContainsAny('/', '\\')))
+            return BadRequest();
 
-        var quality = lossless == true
-            ? 100
-            : QualityMapping.FirstOrDefault(x => locker.Items.Length <= x.Count, QualityMapping[^1]).Quality;
-        var columns = Math.Max((int)Math.Ceiling(Math.Sqrt(locker.Items.Length)), 5);
-        var rows = (locker.Items.Length + columns - 1) / columns;
+        logger.LogInformation("Locker image request | Locale = {Locale} | Items = {Items} | Preview = {Preview}",
+            locker.Locale, count, preview);
 
-        var uiResizingFactor = (float)(1 + rows * 0.15);
-        var nameFontSize = (int)(64 * uiResizingFactor);
-        var width = 50 + 256 * columns + 25 * (columns - 1) + 50;
-        var footerSpace = ImageBranding.FooterHeight(width);
-        var imageInfo = new SKImageInfo(width,
-            50 + nameFontSize + 50 + rows * 313 + (rows - 1) * 25 + footerSpace,
-            SKImageInfo.PlatformColorType, SKAlphaType.Opaque);
-        using var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        ImageBranding.DrawBackground(canvas, width, imageInfo.Height);
-
-        var iconBitmap = await assets.GetBitmap("Assets/Images/Locker/Icon.png"); // don't dispose
-        var resize = (int)(50 * uiResizingFactor);
-        var center = (100 + nameFontSize) / 2f;
-        var iconTop = center - resize / 2f;
-        canvas.DrawBitmap(iconBitmap, SKRect.Create(50, iconTop, resize, resize), ImageUtils.Logo);
-
-        using var splitPaint = new SKPaint();
-        splitPaint.IsAntialias = true;
-        splitPaint.Color = SKColors.White;
-
-        var splitWidth = 5 * uiResizingFactor;
-        var splitR = 3 * uiResizingFactor;
-        canvas.DrawRoundRect(50 + resize + splitWidth, iconTop, splitWidth, resize, splitR, splitR,
-            splitPaint);
-
-        var start = 50 + resize + splitWidth * 3;
-        await ImageBranding.DrawIdentity(canvas, assets, locker.PlayerName, locker.UserName,
-            start, center, width - start - 50, Math.Min(nameFontSize, center));
-
-        await DrawCards(locker, canvas, columns, 100 + nameFontSize, cancellationToken);
-
-        await ImageBranding.DrawFooter(canvas, assets, width, imageInfo.Height);
-
-        var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
-        return File(data.AsStream(true), "image/jpeg");
-    }
-
-    private async Task DrawCards(Locker locker, SKCanvas canvas, int columns, int top, CancellationToken token)
-    {
-        var options = new ParallelOptions
-        {
-            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2),
-            CancellationToken = token
-        };
+        // An export can run alongside a normal page without queuing behind it.
+        var export = preview || count > 500;
+        var fullResolution = export || lossless == true;
+        using var slot = await namedLock.LockAsync(export ? "locker:export" : "locker:page", cancellationToken);
         using var client = clientFactory.CreateClient();
-        var font = await assets.GetFont("Assets/Fonts/Fortnite.ttf");
-        var gate = new Lock();
-        await Parallel.ForEachAsync(Enumerable.Range(0, locker.Items.Length), options, async (index, cancellation) =>
+        var grid = LockerGrid.Create(count);
+        using var parts = preview ? new MultipartContent("mixed") : null;
+        using (var bitmap = new SKBitmap(grid.ImageInfo(fullResolution)))
         {
-            var item = locker.Items[index];
-            using var image = await LoadItemImage(item, client, cancellation);
-            using var card = new SKBitmap(256, 313);
-            using (var cardCanvas = new SKCanvas(card))
-                await DrawCard(cardCanvas, item, image, font);
+            var artwork = new LockerArtwork(client, namedLock, logger);
+            await LockerRenderer.Draw(bitmap, grid, locker, assets, artwork, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // Workers own their cards. Only the final composite touches the shared canvas.
-            card.SetImmutable();
-            lock (gate)
-                canvas.DrawBitmap(card, 50 + index % columns * 281, top + index / columns * 338, SKSamplingOptions.Default);
-        });
+            var data = fullResolution
+                ? bitmap.Encode(SKEncodedImageFormat.Jpeg, 100)
+                : EncodePage(bitmap, count, cancellationToken);
+            if (parts is null) return File(data.AsStream(true), "image/jpeg");
+
+            parts.Add(JpegPart(data));
+            cancellationToken.ThrowIfCancellationRequested();
+            parts.Add(JpegPart(Preview(bitmap)));
+        }
+
+        // Release the full raster before waiting for the client to read the JPEGs.
+        Response.ContentType = parts.Headers.ContentType!.ToString();
+        await parts.CopyToAsync(Response.Body, cancellationToken);
+        return new EmptyResult();
     }
 
-    private async Task<SKBitmap?> LoadItemImage(LockerItem item, HttpClient client, CancellationToken token)
+    private static SKData Preview(SKBitmap bitmap)
     {
-        var path = Path.Combine(BASE_ITEM_IMAGE_PATH, $"{item.Id}.png");
-        var cached = System.IO.File.Exists(path);
-        using var held = cached ? null : await namedLock.LockAsync($"locker_item_{item.Id}", token);
-        cached = cached || System.IO.File.Exists(path);
-        SKBitmap? image;
-        if (cached)
-        {
-            image = SKBitmap.Decode(path);
-        }
-        else if (item.ImageUrl != null)
-        {
-            try
-            {
-                var url = ChangeUrlImageSize(item.ImageUrl, 256);
-                byte[] bytes;
-                try
-                {
-                    bytes = await client.GetByteArrayAsync(url, token);
-                }
-                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound && url != item.ImageUrl)
-                {
-                    bytes = await client.GetByteArrayAsync(item.ImageUrl, token);
-                }
-                image = ImageUtils.DecodeArtwork(bytes);
-            }
-            catch (HttpRequestException e)
-            {
-                logger.LogWarning("Failed to download image with status {Status} for {ItemId}", e.StatusCode, item.Id);
-                return null;
-            }
-        }
-        else
-        {
-            return null;
-        }
+        const int longestSide = 1600;
+        var scale = (double)longestSide / Math.Max(bitmap.Width, bitmap.Height);
+        if (scale >= 1) return bitmap.Encode(SKEncodedImageFormat.Jpeg, 85);
 
-        if (image is { Width: not 256 } or { Height: not 256 })
-        {
-            using var original = image;
-            image = original.Resize(new SKImageInfo(256, 256), ImageUtils.Resize);
-            cached = false;
-        }
-        if (image == null)
-        {
-            logger.LogWarning("Could not decode or resize image for {ItemId}", item.Id);
-            return null;
-        }
-        image.SetImmutable();
-        if (cached) return image;
+        var info = new SKImageInfo((int)Math.Round(bitmap.Width * scale), (int)Math.Round(bitmap.Height * scale));
+        using var thumbnail = bitmap.Resize(info, ImageUtils.Resize);
+        return thumbnail.Encode(SKEncodedImageFormat.Jpeg, 85);
+    }
 
-        try
+    private static SKData EncodePage(SKBitmap bitmap, int count, CancellationToken token)
+    {
+        // Busy artwork can exceed Discord's upload budget even at the same item count.
+        var quality = count switch { <= 400 => 96, <= 425 => 95, <= 475 => 94, _ => 93 };
+        while (true)
         {
-            Directory.CreateDirectory(BASE_ITEM_IMAGE_PATH);
-            using var data = ImageUtils.EncodePng(image);
-            await CacheImage(path, data, token);
-            return image;
-        }
-        catch
-        {
-            image.Dispose();
-            throw;
+            token.ThrowIfCancellationRequested();
+            var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
+            if (data.Size < 10_000_000 || quality <= 60) return data;
+            data.Dispose();
+            quality -= 6;
         }
     }
 
-    private static async Task CacheImage(string path, SKData data, CancellationToken token)
+    private static StreamContent JpegPart(SKData data)
     {
-        // Readers in other processes should never observe a partially written PNG.
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using var stream = data.AsStream();
-            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
-                await stream.CopyToAsync(file, token);
-            System.IO.File.Move(temporary, path, overwrite: true);
-        }
-        finally
-        {
-            System.IO.File.Delete(temporary);
-        }
-    }
-
-    private async Task DrawCard(SKCanvas canvas, LockerItem item, SKBitmap? image, SKTypeface typeface)
-    {
-        var background = await assets.GetBitmap($"Assets/Images/Locker/RarityBackgrounds/{item.Rarity}.png");
-        canvas.DrawBitmap(background, SKPoint.Empty, SKSamplingOptions.Default);
-
-        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        if (image != null)
-        {
-            canvas.DrawBitmap(image, SKPoint.Empty, SKSamplingOptions.Default);
-        }
-        else
-        {
-            using var fallback = new SKFont(await assets.GetFont("Assets/Fonts/Fortnite-86Bold.otf"), 256);
-            canvas.DrawAlignedText("?", SKRect.Create(256, 313), fallback, paint, SKTextAlign.Center,
-                VerticalTextAlignment.Center);
-        }
-
-        var overlay = await assets.GetLockerOverlay(item.SourceType);
-        canvas.DrawBitmap(overlay, 0, 313 - overlay.Height, SKSamplingOptions.Default);
-        var color = SKColor.Parse(item.RarityColor);
-        ImageUtils.DrawRarityStripe(canvas, 256, 313 - overlay.Height - 9, color);
-
-        using var font = new SKFont(typeface, 18);
-        canvas.DrawAlignedText(item.Name, new SKPoint(128, 313 - 59), font, paint, SKTextAlign.Center);
-        font.Size = 15;
-        paint.Color = color;
-        canvas.DrawAlignedText(item.Description, new SKPoint(128, 313 - 42), font, paint, SKTextAlign.Center);
-        paint.Color = SKColors.White;
-        var offset = item.SourceType == SourceType.Other ? 10 : 42;
-        canvas.DrawAlignedText(item.Source, new SKPoint(256 - offset, 313 - 7), font, paint, SKTextAlign.Right,
-            VerticalTextAlignment.Bottom);
-    }
-
-    private static string ChangeUrlImageSize(string originalUrl, int size)
-    {
-        var uri = new Uri(originalUrl);
-
-        if (!uri.Host.Equals("fortnite-api.com", StringComparison.OrdinalIgnoreCase)) return originalUrl;
-
-        var dot = uri.AbsolutePath.LastIndexOf('.');
-        if (dot <= uri.AbsolutePath.LastIndexOf('/')) return originalUrl;
-        return new UriBuilder(uri) { Path = uri.AbsolutePath.Insert(dot, $"_{size}") }.Uri.AbsoluteUri;
+        var part = new StreamContent(data.AsStream(true));
+        part.Headers.ContentType = new("image/jpeg");
+        return part;
     }
 }
