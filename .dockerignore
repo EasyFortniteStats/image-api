@@ -25,3 +25,5 @@
 LICENSE
 README.md
 data/
+tests/
+**/.DS_Store

@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.19
+
 # Match the web project's TargetFramework in both stages.
 ARG DOTNET_VERSION=11.0
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS base
@@ -6,18 +8,16 @@ ENV ASPNETCORE_HTTP_PORTS=80
 EXPOSE 80
 EXPOSE 443
 
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS publish
 WORKDIR /src
 COPY ["EasyFortniteStats-ImageApi.csproj", "./"]
 RUN dotnet restore "EasyFortniteStats-ImageApi.csproj"
-COPY . .
-WORKDIR "/src/"
-RUN dotnet build "EasyFortniteStats-ImageApi.csproj" -c Release -o /app/build
-
-FROM build AS publish
-RUN dotnet publish "EasyFortniteStats-ImageApi.csproj" -c Release -o /app/publish
+COPY --exclude=Assets . .
+RUN dotnet publish "EasyFortniteStats-ImageApi.csproj" -c Release --no-restore -o /app/publish
 
 FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
+# Keep runtime assets reusable across code-only changes.
+COPY --link Assets ./Assets
 ENTRYPOINT ["dotnet", "EasyFortniteStats-ImageApi.dll"]

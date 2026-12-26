@@ -123,6 +123,16 @@ jobs:
           image=$(echo "$REGISTRY/$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
           printf '`%s@%s`\n' "$image" "${DIGEST:?}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Reclaim Docker cache space
+        run: |
+          if mountpoint -q /var/lib/buildkit; then
+            # Prune before Blacksmith snapshots the sticky disk in its post step.
+            if ! docker buildx prune --all --force --max-used-space 5gb; then
+              echo "::warning::Could not prune the Blacksmith Docker cache"
+            fi
+            docker buildx du || echo "::warning::Could not measure the Blacksmith Docker cache"
+          fi
+
   github-release:
     name: GitHub release
     needs: [ release-info, docker ]
