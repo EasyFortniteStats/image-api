@@ -67,16 +67,19 @@ Set `STATS_BACKGROUND` to an existing path under `data/images` to test custom ar
 Omit the name to render the marker and footer without a title.
 
 Store the blank Fortnite-API terrain PNG at `data/images/map/{locale}.png`.
-The response is a JPEG at the source resolution. The marker uses the
-Barrier Bay terrain coordinates. Recheck the world size and center offsets
-in `Utils/DropRenderer.cs` when the island changes.
+The response is a 1440 × 960 JPEG. The full island occupies the square on the
+left. A 3× close-up on the right shows the landing area in the same Discord
+gallery item. Near the map edges, the crop stops at the boundary and the gold
+ring stays on the selected location. Recheck the Barrier Bay world size and
+center offsets in `Utils/DropRenderer.cs` when the island changes.
 
 ## Progress bars
 
 `POST /utils/progressBar` takes a fractional `progress` from 0 to 1 and a
-formatted `text` label such as `"69%"`. It returns a 568 × 48 PNG with a cyan
+formatted `text` label such as `"69%"`. It returns a 1132 × 112 PNG with a cyan
 track beside the label. Include a nonblank `barText` such as
-`"55,200 / 80,000 XP"` for a 568 × 68 PNG with both labels above a gold track.
+`"55,200 / 80,000 XP"` for a 1132 × 160 PNG with both labels above a gold track.
+Both layouts render at twice the intended 566 px desktop display width.
 
 Set `gradientColors` to two hex colors such as `["#8C55FF", "#FF72AD"]` to
 override the fill in either layout. Omit it to use the stats colors.
