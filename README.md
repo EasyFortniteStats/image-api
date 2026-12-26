@@ -59,6 +59,28 @@ With the API running locally, run `uv run --no-project tests/test_stats.py`.
 Set `STATS_PORT` (default 5284) and `API_KEY` as needed.
 Set `STATS_BACKGROUND` to an existing path under `data/images` to test custom artwork.
 
+## Drop maps
+
+`POST /utils/drop` takes a `locale`, integer Fortnite world coordinates `x` and
+`y`, and an optional `locationName`. For example, send
+`{"locale":"en","x":20981,"y":43212,"locationName":"Pitcher's Pit"}`.
+Omit the name to render the marker and footer without a title.
+
+Store the blank Fortnite-API terrain PNG at `data/images/map/{locale}.png`.
+The response is a JPEG at the source resolution. The marker uses the
+Barrier Bay terrain coordinates. Recheck the world size and center offsets
+in `Utils/DropRenderer.cs` when the island changes.
+
+## Progress bars
+
+`POST /utils/progressBar` takes a fractional `progress` from 0 to 1 and a
+formatted `text` label such as `"69%"`. It returns a 568 × 48 PNG with a cyan
+track beside the label. Include a nonblank `barText` such as
+`"55,200 / 80,000 XP"` for a 568 × 68 PNG with both labels above a gold track.
+
+Set `gradientColors` to two hex colors such as `["#8C55FF", "#FF72AD"]` to
+override the fill in either layout. Omit it to use the stats colors.
+
 ## Releases
 
 Develop on `main` and target it with feature PRs. Version the Image API
