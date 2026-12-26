@@ -46,21 +46,21 @@ public class AccountImageController(
 
         var uiResizingFactor = (float)(1 + rows * 0.15);
         var nameFontSize = (int)(64 * uiResizingFactor);
-        var footerSpace = (int)(80 * uiResizingFactor);
-        var imageInfo = new SKImageInfo(
-            50 + 256 * columns + 25 * (columns - 1) + 50,
+        var width = 50 + 256 * columns + 25 * (columns - 1) + 50;
+        var footerSpace = ImageBranding.FooterHeight(width);
+        var imageInfo = new SKImageInfo(width,
             50 + nameFontSize + 50 + rows * 313 + (rows - 1) * 25 + footerSpace,
             SKImageInfo.PlatformColorType, SKAlphaType.Opaque);
         using var bitmap = new SKBitmap(imageInfo);
         using var canvas = new SKCanvas(bitmap);
 
-        DrawBackground(canvas, imageInfo);
-
-        var segoeFont = await assets.GetFont("Assets/Fonts/Segoe.ttf"); // don't dispose
+        ImageBranding.DrawBackground(canvas, width, imageInfo.Height);
 
         var iconBitmap = await assets.GetBitmap("Assets/Images/Locker/Icon.png"); // don't dispose
         var resize = (int)(50 * uiResizingFactor);
-        canvas.DrawBitmap(iconBitmap, SKRect.Create(50, 50, resize, resize), ImageUtils.Logo);
+        var center = (100 + nameFontSize) / 2f;
+        var iconTop = center - resize / 2f;
+        canvas.DrawBitmap(iconBitmap, SKRect.Create(50, iconTop, resize, resize), ImageUtils.Logo);
 
         using var splitPaint = new SKPaint();
         splitPaint.IsAntialias = true;
@@ -68,39 +68,19 @@ public class AccountImageController(
 
         var splitWidth = 5 * uiResizingFactor;
         var splitR = 3 * uiResizingFactor;
-        canvas.DrawRoundRect(50 + resize + splitWidth, 57, splitWidth, 50 * uiResizingFactor, splitR, splitR,
+        canvas.DrawRoundRect(50 + resize + splitWidth, iconTop, splitWidth, resize, splitR, splitR,
             splitPaint);
 
-        using var nameFont = new SKFont(segoeFont, nameFontSize);
-        canvas.DrawAlignedText(locker.PlayerName, new SKPoint(50 + resize + splitWidth * 3, 58), nameFont, splitPaint);
-
-        using var discordBoxBitmap = await ImageUtils.GenerateDiscordBox(assets, locker.UserName, uiResizingFactor);
-        canvas.DrawBitmap(discordBoxBitmap, imageInfo.Width - 50 - discordBoxBitmap.Width, 39, SKSamplingOptions.Default);
+        var start = 50 + resize + splitWidth * 3;
+        await ImageBranding.DrawIdentity(canvas, assets, locker.PlayerName, locker.UserName,
+            start, center, width - start - 50, Math.Min(nameFontSize, center));
 
         await DrawCards(locker, canvas, columns, 100 + nameFontSize, cancellationToken);
 
-        using var footerBitmap = await GenerateFooter(uiResizingFactor);
-        canvas.DrawBitmap(footerBitmap, (imageInfo.Width - footerBitmap.Width) / 2.0f,
-            imageInfo.Height - (footerSpace + footerBitmap.Height) / 2.0f, SKSamplingOptions.Default);
+        await ImageBranding.DrawFooter(canvas, assets, width, imageInfo.Height);
 
         var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
         return File(data.AsStream(true), "image/jpeg");
-    }
-
-    private static void DrawBackground(SKCanvas canvas, SKImageInfo info)
-    {
-        // Every pixel in a row has the same color. Evaluate the gradient once per row.
-        using var column = new SKBitmap(1, info.Height, true);
-        using var paint = new SKPaintSafe();
-        paint.Shader = SKShader.CreateLinearGradient(
-            SKPoint.Empty, new SKPoint(0, info.Height),
-            [new SKColor(44, 154, 234), new SKColor(14, 53, 147)],
-            [0, 1], SKShaderTileMode.Repeat);
-        using (var gradient = new SKCanvas(column))
-            gradient.DrawPaint(paint);
-
-        column.SetImmutable();
-        canvas.DrawBitmap(column, info.Rect, SKSamplingOptions.Default);
     }
 
     private async Task DrawCards(Locker locker, SKCanvas canvas, int columns, int top, CancellationToken token)
@@ -242,36 +222,6 @@ public class AccountImageController(
         var offset = item.SourceType == SourceType.Other ? 10 : 42;
         canvas.DrawAlignedText(item.Source, new SKPoint(256 - offset, 313 - 7), font, paint, SKTextAlign.Right,
             VerticalTextAlignment.Bottom);
-    }
-
-    private async Task<SKBitmap> GenerateFooter(float resizeFactor)
-    {
-        var poppinsFont = await assets.GetFont("Assets/Fonts/Poppins.ttf"); // don't dispose
-
-        using var textPaint = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        using var font = new SKFont(poppinsFont, 40 * resizeFactor);
-        const string text = "EASYFNSTATS.COM";
-
-        font.MeasureText(text, out var textBounds, textPaint);
-
-        var imageInfo = new SKImageInfo((int)((50 + 10 + 5 + 10) * resizeFactor + textBounds.Width),
-            (int)(50 * resizeFactor));
-        var bitmap = new SKBitmap(imageInfo);
-        using var canvas = new SKCanvas(bitmap);
-
-        var logoBitmap = await assets.GetBitmap("Assets/Images/Logo.png"); // don't dispose
-
-        canvas.DrawBitmap(logoBitmap, SKRect.Create(0, 0, imageInfo.Height, imageInfo.Height), ImageUtils.Logo);
-
-        var splitR = 3 * resizeFactor;
-
-        canvas.DrawRoundRect(60 * resizeFactor, (imageInfo.Height - 40 * resizeFactor) / 2, 5 * resizeFactor,
-            40 * resizeFactor, splitR, splitR, textPaint);
-
-        canvas.DrawText(text, 75 * resizeFactor, imageInfo.Height / 2f - textBounds.MidY,
-            SKTextAlign.Left, font, textPaint);
-
-        return bitmap;
     }
 
     private static string ChangeUrlImageSize(string originalUrl, int size)

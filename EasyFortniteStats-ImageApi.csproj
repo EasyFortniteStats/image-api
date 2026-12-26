@@ -12,7 +12,8 @@
     <ItemGroup>
         <PackageReference Include="AsyncKeyedLock" Version="9.0.0" />
         <PackageReference Include="SkiaSharp" Version="4.159.0" />
-        <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
+        <PackageReference Include="Topten.RichTextKit" Version="0.7.178" />
         <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
     </ItemGroup>
     

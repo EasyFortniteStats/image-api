@@ -3,6 +3,9 @@
 # Match the web project's TargetFramework in both stages.
 ARG DOTNET_VERSION=11.0
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libfontconfig1 fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=80
 EXPOSE 80

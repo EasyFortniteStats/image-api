@@ -60,13 +60,13 @@ public sealed class SharedAssets : IDisposable
         }), icon).Value!;
     }
 
-    public ValueTask<SKTypeface> GetFont(string path)
+    public ValueTask<SKTypeface> GetFont(string path, Func<SKTypeface>? fallback = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var lazyTypeface = _fonts.GetOrAdd(path, static assetPath =>
-            new Lazy<SKTypeface>(() => SKTypeface.FromFile(assetPath)
+        var lazyTypeface = _fonts.GetOrAdd(path, static (assetPath, fallback) =>
+            new Lazy<SKTypeface>(() => (File.Exists(assetPath) ? SKTypeface.FromFile(assetPath) : fallback?.Invoke())
                 ?? throw new InvalidOperationException($"Could not load font '{assetPath}'."),
-                LazyThreadSafetyMode.ExecutionAndPublication));
+                LazyThreadSafetyMode.ExecutionAndPublication), fallback);
         try
         {
             return ValueTask.FromResult(lazyTypeface.Value);
