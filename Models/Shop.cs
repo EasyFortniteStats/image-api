@@ -7,6 +7,11 @@ public abstract class ShopImageRequest
     public string? BackgroundImagePath { get; init; }
     public HashSet<string>? OwnedOfferIds { get; init; }
     public string? OwnedLabel { get; init; }
+
+    internal (string? Path, bool IsSection) Background =>
+        this is ShopLayout layout && string.IsNullOrWhiteSpace(BackgroundImagePath)
+            ? (layout.SectionBackgroundPath, true)
+            : (BackgroundImagePath, false);
 }
 
 public sealed class Shop : ShopImageRequest
@@ -22,6 +27,7 @@ public sealed class ShopLayout : ShopImageRequest
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+    public string? SectionBackgroundPath { get; init; }
     public required ShopSection[] Sections { get; init; }
 }
 

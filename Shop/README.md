@@ -9,6 +9,8 @@ All endpoints accept the same localized entries. The caller supplies the display
 
 Use the same row objects in both requests. A row holds up to four tiles. Widths are 1, 2, 3 or 4. Two consecutive 0.5 entries stack vertically. An unpaired half tile uses a column before the next full tile. Empty or overflowing rows and shops over 256 rows return HTTP 400.
 
+For `POST /shop/layout`, optionally pass `sectionBackgroundPath` relative to `data/images`. The caller matches `sectionID` in [Epic's shop feed](https://fortnitecontent-website-prod07.ol.epicgames.com/content/api/pages/fortnite-game/mp-item-shop) to the layout ID and saves `metadata.background.customTexture` on the shared volume. The renderer applies lighter shading to this artwork. A custom `backgroundImagePath` takes priority and keeps its usual contrast. If the selected file is missing or unreadable the layout uses the blue gradient. Full shops ignore `sectionBackgroundPath`.
+
 Both routes size cards for a single Discord gallery image. The grid targets a 1.55:1 viewing area, slightly narrower than the [measured 566 × 350 desktop container](https://faizo.net/writing/measuring-discord-message-rendering/#media-gallery-layout-measured). Rows stay intact and read down each column. When fewer than half the columns would reach the bottom, the full shop favors wrapping onto one more row for a fuller bottom edge. Short layouts can use narrower columns, so the exact aspect ratio varies with the offers.
 
 ## Creator code and branding
@@ -18,6 +20,14 @@ For `POST /shop`, send both `creatorCodeTitle` (the localized label) and `creato
 Full shops and layouts share a centered footer with the bot logo and `EasyFnStats.com`.
 
 ## Render examples
+
+These two layout previews use the section textures assigned by Epic on December 26, 2026.
+
+![DC Titans with the snowy scene behind the heading and offer cards](examples/dc-titans.jpg)
+
+![The Sidekick Squad with the seasonal wrapping paper background](examples/sidekick-squad.jpg)
+
+### Earlier examples
 
 These two `POST /shop/layout` responses use the same two Winterfest rows. The personalized request adds a custom background and marks The Sleigh Team Bundle and AJ1 Mid 'Holidays' as owned.
 

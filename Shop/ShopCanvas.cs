@@ -19,7 +19,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         _bold = await assets.BoldFont();
         _vbucks = (await assets.GetBitmap("Assets/Images/Shop/vbucks_icon.png"))!;
 
-        Background(grid, background, opaque);
+        Background(grid, background, opaque, request.Background.IsSection);
         if (request is Models.Shop shop)
             Header(shop, grid.Width);
         else if (!string.IsNullOrWhiteSpace(grid.Heading))
@@ -51,7 +51,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         await ImageBranding.DrawFooter(canvas, assets, grid.Width, grid.Height);
     }
 
-    private void Background(ShopGrid grid, FileInfo? file, bool opaque)
+    private void Background(ShopGrid grid, FileInfo? file, bool opaque, bool sectionArt)
     {
         var bounds = SKRect.Create(grid.Width, grid.Height);
         canvas.Clear();
@@ -75,10 +75,13 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
             var height = image.Height * scale;
             canvas.DrawBitmap(image, SKRect.Create(bounds.MidX - width / 2, bounds.MidY - height / 2, width, height),
                 ImageUtils.Resize);
-            // Keep white headings legible on bright uploads without dimming the cards.
+            // Epic's artwork already sits behind white text. Keep stronger shading for arbitrary uploads.
             using var paint = new SKPaintSafe();
             paint.Shader = SKShader.CreateLinearGradient(new(0, 0), new(0, bounds.Height),
-                [new SKColor(4, 14, 42, 155), new SKColor(4, 14, 42, 76)], SKShaderTileMode.Clamp);
+                sectionArt
+                    ? [new SKColor(4, 14, 42, 115), new SKColor(4, 14, 42, 48)]
+                    : [new SKColor(4, 14, 42, 155), new SKColor(4, 14, 42, 76)],
+                SKShaderTileMode.Clamp);
             canvas.DrawRect(bounds, paint);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

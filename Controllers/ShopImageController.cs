@@ -24,7 +24,7 @@ public sealed class ShopImageController(ShopRenderer renderer) : ControllerBase
         if (!ShopGrid.TryCreate(rows, request is Models.Shop, heading, out var grid))
             return BadRequest("Provide 1–256 nonempty rows of up to four tiles. Valid sizes are 0.5, 1, 2, 3 and 4.");
 
-        var background = request.BackgroundImagePath;
+        var background = request.Background.Path;
         if (!string.IsNullOrWhiteSpace(background))
         {
             var root = Path.GetFullPath("data/images") + Path.DirectorySeparatorChar;

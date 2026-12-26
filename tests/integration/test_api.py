@@ -325,6 +325,33 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
     assert requests == ["/item.png"]
 
 
+def test_section_background_is_layout_only_and_respects_custom_uploads(
+    api: httpx.Client, artwork: tuple[str, list[str]]
+) -> None:
+    origin, requests = artwork
+    row = {"id": "row", "entries": [shop_entry(origin + "/section.png")]}
+    layout = {"id": "daily", "name": "Daily", "sections": [row]}
+    route = "/shop/layout"
+    default = render(api, route, layout)
+    themed = {**layout, "sectionBackgroundPath": "map/test.png"}
+    custom = {**layout, "backgroundImagePath": "map/test.png"}
+    section = render(api, route, themed)
+    upload = render(api, route, custom)
+    # On a black fixture, less of the navy overlay means a lower blue channel.
+    sample = (8, section.height // 2)
+    light = section.getchannel("B").getpixel(sample)
+    dark = upload.getchannel("B").getpixel(sample)
+    assert isinstance(light, int) and isinstance(dark, int) and light < dark
+    assert render(api, route, {**themed, **custom}) == upload
+    missing = {**layout, "sectionBackgroundPath": "missing.png"}
+    assert render(api, route, missing) == default
+    invalid = {**layout, "sectionBackgroundPath": "../bad.png"}
+    assert api.post(route, json=invalid).status_code == 400
+    shop = {"title": "Shop", "date": "Today", "sections": [row]}
+    assert render(api, "/shop", {**shop, **themed}) == render(api, "/shop", shop)
+    assert requests == ["/section.png"]
+
+
 def test_long_shop_name_preserves_adjacent_card_and_price(
     api: httpx.Client, artwork: tuple[str, list[str]]
 ) -> None:

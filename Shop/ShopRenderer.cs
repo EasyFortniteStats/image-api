@@ -36,9 +36,10 @@ public sealed class ShopRenderer(IHttpClientFactory clients, AsyncKeyedLocker<st
             art[i] = await GetArtwork(grid.Cards[i], client, refresh, ct);
         });
 
-        var background = string.IsNullOrWhiteSpace(request.BackgroundImagePath)
+        var path = request.Background.Path;
+        var background = string.IsNullOrWhiteSpace(path)
             ? null
-            : new FileInfo(Path.Combine("data/images", request.BackgroundImagePath));
+            : new FileInfo(Path.Combine("data/images", path));
 
         // Do not retain ownership lists or personalized output. A failed download should be retried.
         if (request.OwnedOfferIds is { Count: > 0 } || art.Any(a => a.Version == 0) || background is { Exists: false })
