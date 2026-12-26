@@ -58,7 +58,7 @@ def test_authentication_precedes_model_validation(
 
 
 @pytest.mark.parametrize(
-    ("progress", "width"), [(-1, 0), (0, 0), (0.01, 5), (0.5, 229), (1, 458), (2, 458)]
+    ("progress", "width"), [(-1, 0), (0, 0), (0.01, 9), (0.5, 440), (1, 880), (2, 880)]
 )
 def test_progress_fill(api: httpx.Client, progress: float, width: int) -> None:
     bar = render(
@@ -71,7 +71,7 @@ def test_progress_fill(api: httpx.Client, progress: float, width: int) -> None:
         },
     )
     # The red-to-blue fill has no green. Allow for the antialiased ends.
-    green = bar.getchannel("G").crop((16, 24, 474, 25))
+    green = bar.getchannel("G").crop((32, 56, 912, 57))
     assert sum(green.histogram()[:50]) == pytest.approx(width, abs=1)
 
 
@@ -82,25 +82,25 @@ def test_progress_layout_and_gradient(api: httpx.Client, bar_text: str | None) -
         body["barText"] = bar_text
     bar = render(api, "/utils/progressBar", body)
     if bar_text and bar_text.strip():
-        assert bar.size == (568, 68)
-        assert max(bar.crop((16, 8, 436, 36)).convert("L").tobytes()) > 210
-        y, last = 49, 283
+        assert bar.size == (1132, 160)
+        assert max(bar.crop((32, 12, 852, 88)).convert("L").tobytes()) > 210
+        y, last = 118, 565
         start, end = (255, 230, 76), (255, 167, 53)
     else:
-        assert bar.size == (568, 48)
-        y, last = 24, 244
+        assert bar.size == (1132, 112)
+        y, last = 56, 471
         start, end = (44, 178, 255), (107, 249, 255)
     assert bar.getpixel((284, 4)) == (10, 36, 88, 255)
     assert bar.getchannel("A").getpixel((0, 0)) == 0
-    assert max(bar.crop((488, 8, 552, 38)).convert("L").tobytes()) > 210
+    assert max(bar.crop((940, 12, 1100, 88)).convert("L").tobytes()) > 210
     rgb = bar.convert("RGB")
-    assert rgb.getpixel((17, y)) == pytest.approx(start, abs=2)
+    assert rgb.getpixel((33, y)) == pytest.approx(start, abs=2)
     assert rgb.getpixel((last - 1, y)) == pytest.approx(end, abs=2)
 
     body["gradientColors"] = ["#ff0000", "#0000ff"]
     custom = render(api, "/utils/progressBar", body).convert("RGB")
     assert custom.size == bar.size
-    assert custom.getpixel((17, y)) == pytest.approx((255, 0, 0), abs=3)
+    assert custom.getpixel((33, y)) == pytest.approx((255, 0, 0), abs=3)
     assert custom.getpixel((last - 1, y)) == pytest.approx((0, 0, 255), abs=3)
 
 
@@ -114,11 +114,11 @@ def test_progress_fits_long_label(api: httpx.Client) -> None:
             "progress": 0.5,
         },
     )
-    labels = bar.crop((0, 0, 568, 38)).convert("L")
-    assert max(labels.crop((16, 0, 436, 38)).tobytes()) > 180
-    assert max(labels.crop((460, 0, 552, 38)).tobytes()) > 180
-    assert max(labels.crop((438, 0, 458, 38)).tobytes()) < 100
-    assert max(labels.crop((554, 0, 568, 38)).tobytes()) < 100
+    labels = bar.crop((0, 0, 1132, 90)).convert("L")
+    assert max(labels.crop((32, 0, 852, 90)).tobytes()) > 180
+    assert max(labels.crop((900, 0, 1100, 90)).tobytes()) > 180
+    assert max(labels.crop((856, 0, 896, 90)).tobytes()) < 100
+    assert max(labels.crop((1104, 0, 1132, 90)).tobytes()) < 100
 
 
 @pytest.mark.parametrize(
@@ -148,21 +148,21 @@ def test_drop_uses_terrain_coordinates(
 ) -> None:
     drop = {"x": x, "y": y, "locale": "test", "locationName": name}
     result = render(api, "/utils/drop", drop, "JPEG")
-    assert result.size == (512, 512)
+    assert result.size == (1440, 960)
     assert_footer(result)
 
     # Independent Barrier Bay terrain positions are on the 2048px map.
     # On the black fixture the pin is above the target and the gold ring surrounds it.
-    cx, cy = round(px / 4), round(py / 4)
+    cx, cy = round(px * 960 / 2048), round(py * 960 / 2048)
     light = result.convert("L")
-    head = light.crop((cx - 6, cy - 48, cx + 6, cy - 35))
+    head = light.crop((cx - 12, cy - 100, cx + 12, cy - 72))
     assert max(head.tobytes()) > 170
-    for dx, dy in ((-17, 0), (17, 0), (0, 17)):
+    for dx, dy in ((-31, 0), (31, 0), (0, 31)):
         patch = light.crop((cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2))
         assert max(patch.tobytes()) > 150
 
-    top = light.crop((15, 8, 75, 46))
-    bottom = light.crop((15, 440, 75, 478))
+    top = light.crop((30, 30, 140, 100))
+    bottom = light.crop((30, 780, 140, 860))
     assert (max(top.tobytes()) > 200) == (not lower_title)
     assert (max(bottom.tobytes()) > 200) == lower_title
 
@@ -170,8 +170,26 @@ def test_drop_uses_terrain_coordinates(
 def test_drop_without_location_name(api: httpx.Client) -> None:
     result = render(api, "/utils/drop", {"locale": "test", "x": 8500, "y": 500}, "JPEG")
     assert_footer(result)
-    assert result.crop((0, 0, 512, 100)).getbbox() is None
-    assert result.crop((245, 204, 267, 234)).getbbox() is not None
+    light = result.convert("L")
+    assert max(light.crop((0, 0, 940, 100)).tobytes()) < 10
+    assert max(light.crop((460, 380, 500, 430)).tobytes()) > 170
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "cx", "cy"),
+    [(-117_376, -28_392, 1192, 480), (-78_344, -104_792, 1200, 429)],
+)
+def test_drop_detail_tracks_coastal_landmarks(
+    api: httpx.Client, x: int, y: int, cx: int, cy: int
+) -> None:
+    # Last Point and Banana Sands hit the west and north crop boundaries.
+    result = render(api, "/utils/drop", {"locale": "coast", "x": x, "y": y}, "JPEG")
+    blue = result.getchannel("B").getpixel((cx, cy))
+    assert isinstance(blue, int) and blue > 200
+    light = result.convert("L")
+    for dx, dy in ((-64, 0), (64, 0), (0, -64), (0, 64)):
+        edge = light.getpixel((cx + dx, cy + dy))
+        assert isinstance(edge, int) and edge > 150
 
 
 @pytest.mark.parametrize("locale", ["missing", "invalid"])
