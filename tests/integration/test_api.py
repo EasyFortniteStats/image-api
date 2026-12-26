@@ -307,7 +307,7 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
         ],
     }
     public = render(api, "/shop", shop)
-    assert public.size == (2492, 1047)
+    assert public.size == (1232, 829)
     assert_blue_gradient(public)
     assert_footer(public)
     assert render(api, "/shop", {**shop, "date": "Heute"}) != public
@@ -316,6 +316,11 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
         api, "/shop", {**shop, "creatorCodeTitle": "Code", "creatorCode": "TEST"}
     )
     assert creator != public
+    assert (
+        render(api, "/shop", {**shop, "creatorCodeTitle": "Code", "creatorCode": "  "})
+        == public
+    )
+    assert creator.crop((0, 338, *creator.size)) == public.crop((0, 338, *public.size))
     assert render(api, "/shop", shop) == public
     assert requests == ["/item.png"]
 
@@ -326,22 +331,123 @@ def test_long_shop_name_preserves_adjacent_card_and_price(
     origin, _ = artwork
     entry = shop_entry(origin + "/item.png")
     section = {"id": "long", "name": "Daily", "entries": [entry, entry]}
-    short = render(api, "/shop/section", section)
+    layout = {"id": "test", "name": "Daily", "sections": [section]}
+    short = render(api, "/shop/layout", layout)
     long = {**entry, "name": "星の翼 ✨ INTERGALACTICSTORMCHASER LEGENDARY EDITION"}
     section["entries"] = [long, entry]
-    wrapped = render(api, "/shop/section", section)
+    wrapped = render(api, "/shop/layout", layout)
     changes = ImageChops.difference(short, wrapped).getbbox(alpha_only=False)
     assert changes is not None
     left, top, right, bottom = changes
-    assert 0 < left < right < 256
-    assert 350 < top < bottom < 425
+    assert 40 < left < right < 296
+    assert 370 < top < bottom < 444
 
 
-def test_shop_section_stacks_half_cards_and_shares_artwork(
+def test_creator_code_and_translated_label_fit_independently(
+    api: httpx.Client, artwork: tuple[str, list[str]]
+) -> None:
+    origin, requests = artwork
+    shop = {
+        "title": "Item Shop",
+        "date": "Today",
+        "creatorCodeTitle": "Creator code",
+        "creatorCode": "EASYFNSTATS",
+        "sections": [{"id": "daily", "entries": [shop_entry(origin + "/item.png")]}],
+    }
+    image = render(api, "/shop", shop).convert("RGB")
+    localized = render(
+        api, "/shop", {**shop, "creatorCodeTitle": "Unterstütze einen Creator"}
+    )
+    changed = render(api, "/shop", {**shop, "creatorCode": "LONG-CREATOR.CODE"})
+    label = ImageChops.difference(image, localized.convert("RGB")).getbbox()
+    # Locate the yellow badge on the blue header. Its label can recenter when
+    # a different code changes the badge width, even with the same translation.
+    header = image.crop((0, 0, image.width, 338))
+    badge = ImageChops.subtract(
+        header.getchannel("G"), header.getchannel("B")
+    ).getbbox()
+    assert label is not None and badge is not None
+    assert min(label[0], badge[0]) > image.width // 2
+    assert label[3] < badge[1] < badge[3] < header.height
+    assert badge[2] - badge[0] <= image.width // 3
+    assert ImageChops.difference(image, changed.convert("RGB")).crop(badge).getbbox()
+    assert requests == ["/item.png"]
+
+
+def test_shop_fits_the_discord_gallery_without_losing_rows(
+    api: httpx.Client, artwork: tuple[str, list[str]]
+) -> None:
+    origin, requests = artwork
+    entry = {**shop_entry(origin + "/item.png"), "backgroundColors": ["#ff0000"]}
+    row = {"id": "daily", "name": "Daily", "entries": [entry] * 4}
+    shop = {"title": "Shop", "date": "Today", "sections": [row] * 12}
+    image = render(api, "/shop", shop)
+    # Three columns of four rows nearly fill a 566 x 350 gallery slot.
+    assert image.size == (3504, 2276)
+    assert image.getchannel("R").getpixel((3200, 1746)) == 255  # last card
+
+    layout = {"id": "daily", "name": "Daily", "sections": [row] * 4}
+    page = render(api, "/shop/layout", layout)
+    # Four rows fit as two columns. The shared title takes up space only once.
+    assert page.size == (2288, 998)
+    assert_footer(page)
+    assert page.getchannel("R").getpixel((2024, 532)) == 255
+    assert requests == ["/item.png"]
+
+
+@pytest.mark.parametrize(
+    ("count", "columns", "depth", "bottom"),
+    [(108, 9, 12, 9), (109, 8, 14, 5), (117, 9, 13, 9), (118, 10, 12, 8)],
+)
+def test_full_shop_wraps_instead_of_leaving_one_row_at_the_bottom(
+    api: httpx.Client,
+    artwork: tuple[str, list[str]],
+    count: int,
+    columns: int,
+    depth: int,
+    bottom: int,
+) -> None:
+    origin, _ = artwork
+    entry = {**shop_entry(origin + "/item.png"), "backgroundColors": ["#ff0000"]}
+    row = {"id": "daily", "entries": [entry]}
+    shop = {"title": "Shop", "date": "Today", "sections": [row] * count}
+    image = render(api, "/shop", shop)
+    # The PNG pixel budget scales large shops. Sample the red fill inside each card.
+    width = 96 + columns * 1136
+    header = max(338, round(width * 0.07))
+    height = header + depth * 442 - 16 + round(width * 80 / 1505)
+    assert image.width / image.height == pytest.approx(width / height, abs=0.001)
+    red = image.getchannel("R")
+    for level in range(depth):
+        y = round((header + 102 + level * 442) * image.height / height)
+        occupied = [
+            red.getpixel((round((112 + column * 1136) * image.width / width), y)) == 255
+            for column in range(columns)
+        ]
+        expected = bottom if level == depth - 1 else columns
+        assert occupied == [column < expected for column in range(columns)]
+
+
+def test_shop_layout_measures_the_short_last_column(
+    api: httpx.Client, artwork: tuple[str, list[str]]
+) -> None:
+    origin, _ = artwork
+    entry = shop_entry(origin + "/item.png")
+    row = {"id": "main", "entries": [entry] * 4}
+    last = {"id": "last", "entries": [{**entry, "backgroundColors": ["#ff0000"]}]}
+    layout = {"id": "daily", "name": "Daily", "sections": [row, row, last]}
+    image = render(api, "/shop/layout", layout)
+    assert image.size == (1472, 954)
+    # The final card occupies its own narrow column beside the two full rows.
+    assert image.getchannel("R").getpixel((1200, 140)) == 255
+
+
+def test_shop_layout_stacks_half_cards_and_shares_artwork(
     api: httpx.Client, artwork: tuple[str, list[str]]
 ) -> None:
     origin, requests = artwork
     entry = shop_entry(origin + "/item.png")
+    entry["backgroundColors"] = ["#ff0000"]
     section = {
         "id": "featured",
         "entries": [
@@ -350,33 +456,40 @@ def test_shop_section_stacks_half_cards_and_shares_artwork(
             entry,
         ],
     }
+    layout = {"id": "main", "name": "Featured", "sections": [section]}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = [pool.submit(render, api, "/shop/section", section) for _ in range(4)]
+        jobs = [pool.submit(render, api, "/shop/layout", layout) for _ in range(4)]
         images = [job.result() for job in jobs]
     image = images[0]
-    assert image.size == (1096, 523)
+    assert image.size == (608, 516)
     assert_footer(image)
     assert all(other == image for other in images[1:])
-    alpha = image.getchannel("A")
-    # The first column has a gap between cards. The second spans both rows.
-    assert [alpha.getpixel((128, y)) for y in (100, 260, 340)] == [255, 0, 255]
-    assert alpha.getpixel((408, 260)) == 255
-    assert alpha.getpixel((688, 260)) == 0
-    assert requests == ["/item.png"]
+    # Sample the red card fills away from the icon. Only the first column
+    # exposes the blue canvas in the gap between the stacked half tiles.
+    red = image.getchannel("R")
+    assert red.getpixel((72, 140)) == 255
+    gap = red.getpixel((72, 304))
+    assert isinstance(gap, int) and gap < 40
+    assert red.getpixel((72, 328)) == 255
+    assert red.getpixel((344, 304)) == 255
+    assert image.getchannel("A").getpixel((0, 0)) == 0
+    assert requests == ["/item.png"] * 2  # one rendered card per tile size
 
 
-def test_shop_section_cache_tracks_banner_changes(
+def test_shop_layout_cache_tracks_banner_changes(
     api: httpx.Client, artwork: tuple[str, list[str]]
 ) -> None:
     origin, requests = artwork
     entry = shop_entry(origin + "/item.png")
     section = {"id": "special", "entries": [entry]}
-    plain = render(api, "/shop/section", section)
+    layout = {"id": "main", "name": "Special", "sections": [section]}
+    plain = render(api, "/shop/layout", layout)
     entry["banner"] = {"text": "New", "colors": ["#ffff00", "#000000"]}
-    tagged = render(api, "/shop/section", section)
+    tagged = render(api, "/shop/layout", layout)
     assert tagged != plain
-    assert render(api, "/shop/section?isNewShop=true", section) == tagged
     assert requests == ["/item.png"]
+    assert render(api, "/shop/layout?isNewShop=true", layout) == tagged
+    assert requests == ["/item.png"] * 2
 
 
 def test_shop_refresh_retries_invalid_artwork(
@@ -386,8 +499,9 @@ def test_shop_refresh_retries_invalid_artwork(
     # The fixture returns corrupt data on the first request to this URL.
     entry = shop_entry(origin + "/retry.png")
     section = {"id": "retry", "entries": [entry]}
-    placeholder = render(api, "/shop/section", section)
-    recovered = render(api, "/shop/section?isNewShop=true", section)
+    layout = {"id": "main", "name": "Retry", "sections": [section]}
+    placeholder = render(api, "/shop/layout", layout)
+    recovered = render(api, "/shop/layout?isNewShop=true", layout)
     assert recovered != placeholder
-    assert render(api, "/shop/section", section) == recovered
+    assert render(api, "/shop/layout", layout) == recovered
     assert requests == ["/retry.png", "/retry.png"]
