@@ -17,7 +17,6 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DLL = ROOT / "bin/Release/net11.0/EasyFortniteStats-ImageApi.dll"
 FONT_NAMES = (
-    "Segoe.ttf",
     "Poppins.ttf",
     "Fortnite.ttf",
     "Fortnite-74Regular.otf",
@@ -45,6 +44,7 @@ def prepare_assets(root: Path, output: Path) -> None:
     maps = root / "data/images/map"
     maps.mkdir(parents=True)
     Image.new("RGB", (512, 512), "black").save(maps / "test.png")
+    (maps / "invalid.png").write_bytes(b"invalid")
 
 
 def wait_for_api(process: subprocess.Popen[bytes], log: Path) -> str:

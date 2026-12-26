@@ -58,42 +58,132 @@ def test_authentication_precedes_model_validation(
 
 
 @pytest.mark.parametrize(
-    ("progress", "width"), [(0, 0), (0.01, 20), (0.5, 250), (1, 500)]
+    ("progress", "width"), [(-1, 0), (0, 0), (0.01, 5), (0.5, 229), (1, 458), (2, 458)]
 )
 def test_progress_fill(api: httpx.Client, progress: float, width: int) -> None:
     bar = render(
         api,
         "/utils/progressBar",
         {
-            "text": "XP",
+            "text": "50%",
             "progress": progress,
             "gradientColors": ["#ff0000", "#0000ff"],
         },
     )
-    assert bar.size == (568, 30)
-    # Count filled pixels along the center line, excluding the label and translucent track.
-    alpha = bar.getchannel("A").crop((0, 15, 500, 16))
-    assert sum(alpha.histogram()[128:]) == width
+    # The red-to-blue fill has no green. Allow for the antialiased ends.
+    green = bar.getchannel("G").crop((16, 24, 474, 25))
+    assert sum(green.histogram()[:50]) == pytest.approx(width, abs=1)
 
 
-def test_drop_marker_is_anchored_above_target(api: httpx.Client) -> None:
-    # These coordinates land at (256, 256) after the API's fixed map offsets
-    # of (-12200, 3200) on our small 512px fixture.
-    drop = {"x": 3_812_500, "y": -1_000_000, "locale": "test"}
+@pytest.mark.parametrize("bar_text", [None, "  ", "55,200 / 80,000 XP"])
+def test_progress_layout_and_gradient(api: httpx.Client, bar_text: str | None) -> None:
+    body: dict[str, object] = {"text": "50%", "progress": 0.5}
+    if bar_text is not None:
+        body["barText"] = bar_text
+    bar = render(api, "/utils/progressBar", body)
+    if bar_text and bar_text.strip():
+        assert bar.size == (568, 68)
+        assert max(bar.crop((16, 8, 436, 36)).convert("L").tobytes()) > 210
+        y, last = 49, 283
+        start, end = (255, 230, 76), (255, 167, 53)
+    else:
+        assert bar.size == (568, 48)
+        y, last = 24, 244
+        start, end = (44, 178, 255), (107, 249, 255)
+    assert bar.getpixel((284, 4)) == (10, 36, 88, 255)
+    assert bar.getchannel("A").getpixel((0, 0)) == 0
+    assert max(bar.crop((488, 8, 552, 38)).convert("L").tobytes()) > 210
+    rgb = bar.convert("RGB")
+    assert rgb.getpixel((17, y)) == pytest.approx(start, abs=2)
+    assert rgb.getpixel((last - 1, y)) == pytest.approx(end, abs=2)
+
+    body["gradientColors"] = ["#ff0000", "#0000ff"]
+    custom = render(api, "/utils/progressBar", body).convert("RGB")
+    assert custom.size == bar.size
+    assert custom.getpixel((17, y)) == pytest.approx((255, 0, 0), abs=3)
+    assert custom.getpixel((last - 1, y)) == pytest.approx((0, 0, 255), abs=3)
+
+
+def test_progress_fits_long_label(api: httpx.Client) -> None:
+    bar = render(
+        api,
+        "/utils/progressBar",
+        {
+            "text": "1 234 567 XP",
+            "barText": "Fortschritt " * 12,
+            "progress": 0.5,
+        },
+    )
+    labels = bar.crop((0, 0, 568, 38)).convert("L")
+    assert max(labels.crop((16, 0, 436, 38)).tobytes()) > 180
+    assert max(labels.crop((460, 0, 552, 38)).tobytes()) > 180
+    assert max(labels.crop((438, 0, 458, 38)).tobytes()) < 100
+    assert max(labels.crop((554, 0, 568, 38)).tobytes()) < 100
+
+
+@pytest.mark.parametrize(
+    "colors", [[], ["#ff0000"], ["#ff0000", "invalid"], [None, "#ff0000"]]
+)
+def test_progress_rejects_invalid_colors(
+    api: httpx.Client, colors: list[str | None]
+) -> None:
+    response = api.post(
+        "/utils/progressBar",
+        json={"text": "XP", "progress": 0.5, "gradientColors": colors},
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("name", "x", "y", "px", "py", "lower_title"),
+    [
+        ("Banana Sands", -78_344, -104_792, 431, 305, True),
+        ("Bluebell Cape", -76_976, 86_776, 440, 1613, False),
+        ("Ripe Retreat", -43_704, -95_038, 668, 372, True),
+        ("Pitcher's Pit", 20_981, 43_212, 1109, 1316, False),
+    ],
+)
+def test_drop_uses_terrain_coordinates(
+    api: httpx.Client, name: str, x: int, y: int, px: int, py: int, lower_title: bool
+) -> None:
+    drop = {"x": x, "y": y, "locale": "test", "locationName": name}
     result = render(api, "/utils/drop", drop, "JPEG")
     assert result.size == (512, 512)
-    # All four random marker variants fit the same 128px box on the black map.
-    bounds = result.getbbox()
-    assert bounds is not None
-    left, top, right, bottom = bounds
-    assert 192 <= left < 256 < right <= 320
-    assert 128 <= top < 192 < bottom <= 256
+    assert_footer(result)
+
+    # Independent Barrier Bay terrain positions are on the 2048px map.
+    # On the black fixture the pin is above the target and the gold ring surrounds it.
+    cx, cy = round(px / 4), round(py / 4)
+    light = result.convert("L")
+    head = light.crop((cx - 6, cy - 48, cx + 6, cy - 35))
+    assert max(head.tobytes()) > 170
+    for dx, dy in ((-17, 0), (17, 0), (0, 17)):
+        patch = light.crop((cx + dx - 2, cy + dy - 2, cx + dx + 2, cy + dy + 2))
+        assert max(patch.tobytes()) > 150
+
+    top = light.crop((15, 8, 75, 46))
+    bottom = light.crop((15, 440, 75, 478))
+    assert (max(top.tobytes()) > 200) == (not lower_title)
+    assert (max(bottom.tobytes()) > 200) == lower_title
 
 
-def test_missing_map(api: httpx.Client) -> None:
-    response = api.post("/utils/drop", json={"locale": "missing", "x": 0, "y": 0})
+def test_drop_without_location_name(api: httpx.Client) -> None:
+    result = render(api, "/utils/drop", {"locale": "test", "x": 8500, "y": 500}, "JPEG")
+    assert_footer(result)
+    assert result.crop((0, 0, 512, 100)).getbbox() is None
+    assert result.crop((245, 204, 267, 234)).getbbox() is not None
+
+
+@pytest.mark.parametrize("locale", ["missing", "invalid"])
+def test_unavailable_map(api: httpx.Client, locale: str) -> None:
+    response = api.post("/utils/drop", json={"locale": locale, "x": 0, "y": 0})
     assert response.status_code == 400
     assert "Map file" in response.text
+
+
+def test_drop_requires_locale_filename(api: httpx.Client) -> None:
+    response = api.post("/utils/drop", json={"locale": "test/invalid", "x": 0, "y": 0})
+    assert response.status_code == 400
 
 
 @pytest.fixture

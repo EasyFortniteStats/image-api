@@ -7,6 +7,7 @@ internal static class ImageAssets
     public const string Logo = "Assets/Images/Logo.png";
     public const string Discord = "Assets/Images/DiscordLogo.png";
     public const string Verified = "Assets/Images/Stats/Verified.png";
+    public const string DropMarker = "Assets/Images/Map/Markers/0.png";
 
     // Licensed faces are supplied at deployment. Keep fallback faces in the same
     // application-owned cache so all renderers use the same fonts and lifetime.
