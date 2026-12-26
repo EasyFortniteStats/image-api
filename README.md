@@ -17,6 +17,44 @@ Locker, stats and shop images share a vertical blue gradient and a centered foot
 Stats and shop requests can supply a custom background in place of the gradient.
 The renderer reserves space for the footer before sizing the image for Discord.
 
+## Classic stats images
+
+`POST /stats` returns the Classic PNG. Choose `type=Normal` (the default,
+1505 × 964) for Battle Pass level, playtime and Teams, or `type=Competitive`
+(1505 × 792) for the combined Battle Royale rank, earnings, Epic PR and Fortnite Tracker PR.
+Both modes include the bot logo and EasyFnStats.com below the stats.
+
+Send precomputed totals for the selected `inputTypes`. Use `["global"]` or a
+unique combination of `keyboardmouse`, `gamepad` and `touch`. Set `timeWindow`
+to `lifetime` or `season`, with a `seasonLabel` such as `Ch. 6 Season 4` for
+the latter. The renderer measures the player name and moves a verified
+Discord handle onto a second line when needed.
+
+Pass one `competitive.rank`, or null for an unranked player. Send
+`competitive.earnings`, `competitive.epicPowerRanking` (Epic rating) and
+`competitive.trackerPowerRanking` (Tracker points) as formatted strings.
+Each PR has its own row and badge. Omit an unavailable value or pass null
+to display a dash. Send `"0"` for a known zero. The previous bot's `inputType`
+and duplicated `rankedStatsEntries` remain supported during rollout.
+The legacy `competitive.powerRanking` supplies Tracker points when
+`trackerPowerRanking` is absent or null.
+
+`backgroundImagePath` is relative to `data/images`. Artwork is center-cropped
+to fill the canvas. The renderer blurs the artwork once at quarter resolution
+and draws it only inside the rounded panels. The header, text, icons and
+gaps stay sharp. Missing or undecodable artwork falls back to blue.
+The decoder tries to downsample large images and uses the same fallback
+if the result would exceed 16,777,216 pixels.
+
+For the intended typography, provide `Fortnite-86BoldItalic.otf`, `Fortnite-75Medium.otf`
+and `Fortnite-74Regular.otf` in `Assets/Fonts`. Without these files the stats
+renderer uses system fonts. The Dockerfile installs fontconfig and fallback
+fonts for multilingual names.
+
+With the API running locally, run `uv run --no-project tests/test_stats.py`.
+Set `STATS_PORT` (default 5284) and `API_KEY` as needed.
+Set `STATS_BACKGROUND` to an existing path under `data/images` to test custom artwork.
+
 ## Releases
 
 Develop on `main` and target it with feature PRs. Version the Image API

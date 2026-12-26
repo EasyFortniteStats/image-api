@@ -137,7 +137,7 @@ def test_cached_stats_template_keeps_players_separate(
     first = render(api, "/stats", stats)
     other = render(api, "/stats", {**stats, "playerName": "Alex"})
     again = render(api, "/stats", stats)
-    assert first.size == (1505, 807)
+    assert first.size == (1505, 964)
     assert_blue_gradient(first)
     assert_footer(first)
     changes = ImageChops.difference(first, other).getbbox(alpha_only=False)
@@ -169,8 +169,10 @@ def test_custom_background_does_not_replace_default(
     default = render(api, "/stats", stats)
     custom = {**stats, "backgroundImagePath": "map/test.png"}
     background = render(api, "/stats", custom)
-    assert background.getpixel((800, 80)) == (0, 0, 0, 255)
-    assert default.getpixel((800, 80)) != background.getpixel((800, 80))
+    # Sample the exposed gap between Overall and Solo, outside the header tint.
+    gap = (446, 400)
+    assert background.getpixel(gap) == (0, 0, 0, 255)
+    assert default.getpixel(gap) != background.getpixel(gap)
     assert render(api, "/stats", custom) == background
     assert render(api, "/stats", stats) == default
 
@@ -193,8 +195,29 @@ def test_competitive_stats_without_teams(
         "powerRanking": "456",
     }
     image = render(api, "/stats?type=Competitive", stats)
-    assert image.size == (1505, 654)
+    assert image.size == (1505, 792)
     assert_footer(image)
+
+
+def test_competitive_pr_rows_are_independent(
+    api: httpx.Client, stats: dict[str, object]
+) -> None:
+    def competitive(**scores: str) -> Image.Image:
+        return render(api, "/stats?type=Competitive", {**stats, "competitive": scores})
+
+    both = competitive(epicPowerRanking="39,190", trackerPowerRanking="1,234,567")
+    assert both == competitive(
+        epicPowerRanking="39,190", trackerPowerRanking="1,234,567", powerRanking="2"
+    )
+    for partial, top, bottom in (
+        (competitive(trackerPowerRanking="1,234,567"), 38, 104),
+        (competitive(epicPowerRanking="39,190"), 104, 170),
+    ):
+        bounds = ImageChops.difference(both, partial).getbbox(alpha_only=False)
+        assert bounds is not None
+        x1, y1, x2, y2 = bounds
+        assert 1310 <= x1 < x2 <= 1465
+        assert top <= y1 < y2 <= bottom
 
 
 @pytest.fixture
