@@ -27,7 +27,6 @@ class StatsTests(unittest.TestCase):
             "timeWindow": "season",
             "seasonLabel": "Ch. 6 Season 4",
             "battlePassLevel": 1000.68,
-            "battlePassLevelBarColors": [],
             "playtime": {"days": "1234", "hours": "23", "minutes": "59"},
             "overall": entry,
             "solo": {**entry, "top25": "109,231"},

@@ -110,7 +110,6 @@ def stats() -> dict[str, object]:
         "inputType": "keyboardmouse",
         "playtime": {"days": "1", "hours": "2", "minutes": "3"},
         "battlePassLevel": 42.5,
-        "battlePassLevelBarColors": ["#ffff00", "#ff8800"],
         "overall": entry,
         "solo": {**entry, "top25": "21"},
         "duos": {**entry, "top12": "10"},
@@ -128,6 +127,20 @@ def test_stats_require_mode_data(
     response = api.post(f"/stats?type={mode}", json=stats)
     assert response.status_code == 400
     assert reason in response.text
+
+
+def test_battle_pass_uses_fixed_gradient(
+    api: httpx.Client, stats: dict[str, object]
+) -> None:
+    stats["teams"] = stats["overall"]
+    image = render(api, "/stats", stats)
+    stats["battlePassLevelBarColors"] = ["#ff0000", "#0000ff"]
+    assert render(api, "/stats", stats) == image
+
+    # The level text sets the bar's starting point, which varies with the font.
+    row = image.crop((790, 131, 1004, 132)).convert("RGB").get_flattened_data()
+    assert any(pixel == pytest.approx((255, 230, 76), abs=2) for pixel in row)
+    assert any(pixel == pytest.approx((255, 167, 53), abs=2) for pixel in row)
 
 
 def test_cached_stats_template_keeps_players_separate(

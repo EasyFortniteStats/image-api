@@ -24,6 +24,10 @@ The renderer reserves space for the footer before sizing the image for Discord.
 (1505 × 792) for the combined Battle Royale rank, earnings, Epic PR and Fortnite Tracker PR.
 Both modes include the bot logo and EasyFnStats.com below the stats.
 
+The fractional part of `battlePassLevel` sets the progress bar fill. The bar
+uses a fixed gradient from `#FFE64C` to `#FFA735`. Older requests can still
+include `battlePassLevelBarColors`, but the renderer ignores it.
+
 Send precomputed totals for the selected `inputTypes`. Use `["global"]` or a
 unique combination of `keyboardmouse`, `gamepad` and `touch`. Set `timeWindow`
 to `lifetime` or `season`, with a `seasonLabel` such as `Ch. 6 Season 4` for

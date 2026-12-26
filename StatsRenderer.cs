@@ -177,10 +177,8 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
         Text("Battle Pass level", x, y - 30, 27, _medium, Ice, width);
         var level = (int)stats.BattlePassLevel;
         var advance = Text(level.ToString(), x, y + 27, 42, _bold, White, width / 2);
-        var colors = stats.BattlePassLevelBarColors;
         Bar(x + advance + 22, y + 27, width - advance - 22, stats.BattlePassLevel - level,
-            colors.Length >= 2 && SKColor.TryParse(colors[0], out var start) ? start : Gold,
-            colors.Length >= 2 && SKColor.TryParse(colors[1], out var end) ? end : Gold);
+            new SKColor(255, 230, 76), new SKColor(255, 167, 53));
     }
 
     private void DrawBubbles(List<Mode> modes, SKRect area)

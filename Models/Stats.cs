@@ -17,7 +17,6 @@ public class Stats
     public string? BackgroundImagePath { get; set; }
     public required Playtime Playtime { get; set; }
     public float BattlePassLevel { get; set; }
-    public required string[] BattlePassLevelBarColors { get; set; }
     public CompetitiveStats? Competitive { get; set; }
     public required StatsEntry Overall { get; set; }
     public required StatsEntry Solo { get; set; }
