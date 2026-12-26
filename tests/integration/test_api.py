@@ -19,6 +19,16 @@ def render(
     return image
 
 
+def assert_blue_gradient(image: Image.Image) -> None:
+    # Sample both margins away from titles, cards and the footer. Allow JPEG rounding.
+    for x in (8, image.width - 9):
+        middle = image.getpixel((x, image.height // 2))
+        lower = image.getpixel((x, image.height * 3 // 4))
+        assert isinstance(middle, tuple) and isinstance(lower, tuple)
+        assert middle[:3] == pytest.approx((16, 79, 196), abs=5)
+        assert lower[:3] == pytest.approx((15, 58, 154), abs=5)
+
+
 def assert_footer(image: Image.Image, height: int | None = None) -> None:
     # The white domain is offset by half the combined logo and gap width.
     height = height or max(32, round(image.width * 80 / 1505))
@@ -128,6 +138,7 @@ def test_cached_stats_template_keeps_players_separate(
     other = render(api, "/stats", {**stats, "playerName": "Alex"})
     again = render(api, "/stats", stats)
     assert first.size == (1505, 807)
+    assert_blue_gradient(first)
     assert_footer(first)
     changes = ImageChops.difference(first, other).getbbox(alpha_only=False)
     assert changes is not None and changes[3] < 159
@@ -217,6 +228,7 @@ def test_locker_preserves_item_order_across_rows(
     locker["items"] = [first, *middle, last]
     normal = render(api, "/locker", locker, "JPEG")
     assert normal.size == (1480, 913)
+    assert_blue_gradient(normal)
     assert_footer(normal)
     locker["items"] = [last, *middle, first]
     swapped = render(api, "/locker", locker, "JPEG")
@@ -296,6 +308,7 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
     }
     public = render(api, "/shop", shop)
     assert public.size == (2492, 1047)
+    assert_blue_gradient(public)
     assert_footer(public)
     assert render(api, "/shop", {**shop, "date": "Heute"}) != public
     assert render(api, "/shop", {**shop, "title": "Store"}) != public

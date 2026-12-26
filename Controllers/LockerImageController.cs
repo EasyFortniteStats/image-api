@@ -54,7 +54,7 @@ public class AccountImageController(
         using var bitmap = new SKBitmap(imageInfo);
         using var canvas = new SKCanvas(bitmap);
 
-        DrawBackground(canvas, imageInfo);
+        ImageBranding.DrawBackground(canvas, width, imageInfo.Height);
 
         var iconBitmap = await assets.GetBitmap("Assets/Images/Locker/Icon.png"); // don't dispose
         var resize = (int)(50 * uiResizingFactor);
@@ -81,22 +81,6 @@ public class AccountImageController(
 
         var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
         return File(data.AsStream(true), "image/jpeg");
-    }
-
-    private static void DrawBackground(SKCanvas canvas, SKImageInfo info)
-    {
-        // Every pixel in a row has the same color. Evaluate the gradient once per row.
-        using var column = new SKBitmap(1, info.Height, true);
-        using var paint = new SKPaintSafe();
-        paint.Shader = SKShader.CreateLinearGradient(
-            SKPoint.Empty, new SKPoint(0, info.Height),
-            [new SKColor(44, 154, 234), new SKColor(14, 53, 147)],
-            [0, 1], SKShaderTileMode.Repeat);
-        using (var gradient = new SKCanvas(column))
-            gradient.DrawPaint(paint);
-
-        column.SetImmutable();
-        canvas.DrawBitmap(column, info.Rect, SKSamplingOptions.Default);
     }
 
     private async Task DrawCards(Locker locker, SKCanvas canvas, int columns, int top, CancellationToken token)

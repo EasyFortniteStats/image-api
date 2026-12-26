@@ -218,33 +218,14 @@ public class ShopImageController(
         using var canvas = new SKCanvas(bitmap);
 
         var backgroundBitmap = await assets.GetBitmap("data/images/{0}", shop.BackgroundImagePath); // don't dispose
-        if (backgroundBitmap is null)
-        {
-            using var paint = new SKPaintSafe();
-            paint.IsAntialias = true;
-            paint.IsDither = true;
-            paint.Shader = SKShader.CreateLinearGradient(
-                new SKPoint((float)imageInfo.Width / 2, 0),
-                new SKPoint((float)imageInfo.Width / 2, imageInfo.Height),
-                [new SKColor(44, 154, 234), new SKColor(14, 53, 147)],
-                [0.0f, 1.0f],
-                SKShaderTileMode.Repeat);
-
-            canvas.DrawRoundRect(0, 0, imageInfo.Width, imageInfo.Height, 50, 50, paint);
-        }
-        else
-        {
-            using var clip = new SKRoundRect(imageInfo.Rect, 50);
-            canvas.Save();
-            canvas.ClipRoundRect(clip, antialias: true);
-            canvas.DrawBitmap(backgroundBitmap, imageInfo.Rect, ImageUtils.Resize);
-            canvas.Restore();
-        }
-
-        canvas.DrawBitmap(templateBitmap, 0, 0, SKSamplingOptions.Default);
-
         using var frame = new SKRoundRect(imageInfo.Rect, 50);
         canvas.ClipRoundRect(frame, antialias: true);
+        if (backgroundBitmap is null)
+            ImageBranding.DrawBackground(canvas, imageInfo.Width, imageInfo.Height);
+        else
+            canvas.DrawBitmap(backgroundBitmap, imageInfo.Rect, ImageUtils.Resize);
+
+        canvas.DrawBitmap(templateBitmap, 0, 0, SKSamplingOptions.Default);
         await ImageBranding.DrawFooter(canvas, assets, imageInfo.Width, imageInfo.Height);
 
         if (shop is { CreatorCode: not null, CreatorCodeTitle: not null })

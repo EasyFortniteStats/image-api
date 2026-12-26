@@ -13,7 +13,8 @@ This api isn't intended to be used in any other Discord related projects. Also c
 
 ## Image branding
 
-Locker, stats and shop images share a centered footer with the bot logo and `EasyFnStats.com`.
+Locker, stats and shop images share a vertical blue gradient and a centered footer with the bot logo and `EasyFnStats.com`.
+Stats and shop requests can supply a custom background in place of the gradient.
 The renderer reserves space for the footer before sizing the image for Discord.
 
 ## Releases

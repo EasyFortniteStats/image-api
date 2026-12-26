@@ -81,26 +81,14 @@ public class StatsImageController(IMemoryCache cache, AsyncKeyedLocker<string> n
         var customBackgroundBitmap =
             await assets.GetBitmap("data/images/{0}",
                 stats.BackgroundImagePath); // don't dispose TODO: Clear caching on bg change
+        using var clip = new SKRoundRect(imageInfo.Rect, 50);
+        canvas.Save();
+        canvas.ClipRoundRect(clip, antialias: true);
         if (customBackgroundBitmap is null)
-        {
-            using var backgroundPaint = new SKPaintSafe();
-            backgroundPaint.IsAntialias = true;
-            backgroundPaint.Shader = SKShader.CreateRadialGradient(
-                new SKPoint(imageInfo.Rect.MidX, imageInfo.Rect.MidY),
-                MathF.Sqrt(MathF.Pow(imageInfo.Rect.MidX, 2) + MathF.Pow(imageInfo.Rect.MidY, 2)),
-                [new SKColor(41, 165, 224), new SKColor(9, 66, 180)],
-                SKShaderTileMode.Clamp);
-
-            canvas.DrawRoundRect(0, 0, imageInfo.Width, imageInfo.Height, 50, 50, backgroundPaint);
-        }
+            ImageBranding.DrawBackground(canvas, imageInfo.Width, imageInfo.Height);
         else
-        {
-            using var clip = new SKRoundRect(imageInfo.Rect, 50);
-            canvas.Save();
-            canvas.ClipRoundRect(clip, antialias: true);
             canvas.DrawBitmap(customBackgroundBitmap, imageInfo.Rect, ImageUtils.Resize);
-            canvas.Restore();
-        }
+        canvas.Restore();
 
         using var nameSplit = new SKPaint();
         nameSplit.IsAntialias = true;

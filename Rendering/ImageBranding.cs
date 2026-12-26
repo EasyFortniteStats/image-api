@@ -9,6 +9,21 @@ internal static class ImageBranding
 
     public static int FooterHeight(int width) => Math.Max(32, (int)Math.Round(width * 80d / 1505));
 
+    public static void DrawBackground(SKCanvas canvas, int width, int height)
+    {
+        // Each row has one color. Evaluate it once, even on a full locker export.
+        using var column = new SKBitmap(1, height, true);
+        using var gradient = SKShader.CreateLinearGradient(SKPoint.Empty, new(0, height),
+            [new SKColor(13, 116, 219), new SKColor(16, 79, 196), new SKColor(14, 36, 111)],
+            SKShaderTileMode.Clamp);
+        using var paint = new SKPaint { Shader = gradient };
+        using (var strip = new SKCanvas(column))
+            strip.DrawPaint(paint);
+
+        column.SetImmutable();
+        canvas.DrawBitmap(column, SKRect.Create(width, height), SKSamplingOptions.Default);
+    }
+
     public static async ValueTask DrawFooter(SKCanvas canvas, SharedAssets assets, int width, int height)
     {
         var band = FooterHeight(width);
