@@ -93,7 +93,7 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
 
     private async Task Summary(float y)
     {
-        if (_competitive)
+        if (_competitive && !stats.IsPastSeason)
         {
             var competitive = stats.Competitive!;
             await Rank(competitive.Rank ?? competitive.RankedStatsEntries?.FirstOrDefault(), 609, y, 258);
@@ -175,10 +175,15 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
     private void BattlePass(float x, float y, float width)
     {
         Text("Battle Pass level", x, y - 30, 27, _medium, Ice, width);
-        var level = (int)stats.BattlePassLevel;
+        if (stats.BattlePassLevel is not { } value)
+        {
+            Text("—", x, y + 27, 42, _bold, White, width);
+            return;
+        }
+        var level = (int)value;
         var advance = Text(level.ToString(), x, y + 27, 42, _bold, White, width / 2);
         ProgressTrack.BattlePass.Draw(canvas, x + advance + 22, y + 27, width - advance - 22,
-            stats.BattlePassLevel - level);
+            value - level);
     }
 
     private void DrawBubbles(List<Mode> modes, SKRect area)
