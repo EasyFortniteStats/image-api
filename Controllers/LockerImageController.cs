@@ -26,58 +26,31 @@ public class AccountImageController(
         logger.LogInformation("Locker image request | Locale = {Locale} | Items = {Items} | Preview = {Preview}",
             locker.Locale, count, preview);
 
-        // An export can run alongside a normal page without queuing behind it.
-        var export = preview || count > 500;
-        var fullResolution = export || lossless == true;
-        using var slot = await namedLock.LockAsync(export ? "locker:export" : "locker:page", cancellationToken);
-        using var client = clientFactory.CreateClient();
-        var grid = LockerGrid.Create(count);
+        var fullResolution = preview || count > 500 || lossless == true;
+        var slot = fullResolution ? RenderSlots.Large : RenderSlots.LockerPage;
+        var grid = LockerGrid.Create(count, fullResolution);
         using var parts = preview ? new MultipartContent("mixed") : null;
-        using (var bitmap = new SKBitmap(grid.ImageInfo(fullResolution)))
+        using (await namedLock.LockAsync(slot, cancellationToken))
+        using (var client = clientFactory.CreateClient())
+        using (var bitmap = new SKBitmap(grid.ImageInfo()))
         {
             var artwork = new LockerArtwork(client, namedLock, logger);
             await LockerRenderer.Draw(bitmap, grid, locker, assets, artwork, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             var data = fullResolution
-                ? bitmap.Encode(SKEncodedImageFormat.Jpeg, 100)
-                : EncodePage(bitmap, count, cancellationToken);
+                ? LockerEncoder.Export(bitmap, count, cancellationToken)
+                : LockerEncoder.Page(bitmap, count, cancellationToken);
             if (parts is null) return File(data.AsStream(true), "image/jpeg");
 
             parts.Add(JpegPart(data));
-            cancellationToken.ThrowIfCancellationRequested();
-            parts.Add(JpegPart(Preview(bitmap)));
+            parts.Add(JpegPart(LockerEncoder.Preview(bitmap, cancellationToken)));
         }
 
-        // Release the full raster before waiting for the client to read the JPEGs.
+        // Release the raster and the render slot before waiting for the client to read the JPEGs.
         Response.ContentType = parts.Headers.ContentType!.ToString();
         await parts.CopyToAsync(Response.Body, cancellationToken);
         return new EmptyResult();
-    }
-
-    private static SKData Preview(SKBitmap bitmap)
-    {
-        const int longestSide = 1600;
-        var scale = (double)longestSide / Math.Max(bitmap.Width, bitmap.Height);
-        if (scale >= 1) return bitmap.Encode(SKEncodedImageFormat.Jpeg, 85);
-
-        var info = new SKImageInfo((int)Math.Round(bitmap.Width * scale), (int)Math.Round(bitmap.Height * scale));
-        using var thumbnail = bitmap.Resize(info, ImageUtils.Resize);
-        return thumbnail.Encode(SKEncodedImageFormat.Jpeg, 85);
-    }
-
-    private static SKData EncodePage(SKBitmap bitmap, int count, CancellationToken token)
-    {
-        // Busy artwork can exceed Discord's upload budget even at the same item count.
-        var quality = count switch { <= 400 => 96, <= 425 => 95, <= 475 => 94, _ => 93 };
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
-            if (data.Size < 10_000_000 || quality <= 60) return data;
-            data.Dispose();
-            quality -= 6;
-        }
     }
 
     private static StreamContent JpegPart(SKData data)

@@ -15,8 +15,8 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
     private static readonly SKSamplingOptions Linear = new(SKFilterMode.Linear);
     private readonly SKPaint _symbol = new() { IsAntialias = true };
     private readonly SKFont _title = new(display, grid.WideCards ? 36 : 27);
-    private readonly SKFont _description = new(body, grid.WideCards ? 17 : 16);
-    private readonly SKFont _source = new(body, grid.WideCards ? 22 : 16);
+    private readonly SKFont _description = new(body, grid.WideCards ? 17 : grid.PortraitLabelSize);
+    private readonly SKFont _source = new(body, grid.WideCards ? 22 : grid.PortraitLabelSize);
 
     public static async Task Draw(SKBitmap bitmap, LockerGrid grid, Locker locker, SharedAssets assets,
         LockerArtwork artwork, CancellationToken token)
@@ -103,23 +103,29 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         else
         {
             canvas.Skew(0, -.04f);
-            Rect(0, 228 - extra, 256, 100 + extra, accent);
-            Rect(0, 234 - extra, 256, 100 + extra, Ink);
+            // The card clip trims both skewed rectangles at the bottom.
+            Rect(0, 228 - extra, 256, grid.Card.Height, accent);
+            Rect(0, 234 - extra, 256, grid.Card.Height, Ink);
         }
         canvas.Restore();
 
-        var y = wide ? (hasSource ? 87 : 115) : (hasSource ? 250 : 258);
+        var (y, descriptionOffset, barHeight) = (wide, grid.FullResolution) switch
+        {
+            (true, _) => (hasSource ? 87 : 115, 34, 0),
+            (false, true) => (hasSource ? 250 : 265, 28, 32),
+            _ => (hasSource ? 250 : 258, 23, 22)
+        };
         var line = first == null ? _title.Size : wide ? 31 : 22;
         first?.Draw(canvas, left, y - line - 2, width, line, !wide);
         last.Draw(canvas, left, y, width, line, !wide);
         _text.Color = accent;
         new ImageText(item.Description, _description, _text)
-            .Draw(canvas, left, y + (wide ? 34 : 23), width, _description.Size, !wide);
+            .Draw(canvas, left, y + descriptionOffset, width, _description.Size, !wide);
         if (hasSource)
         {
             if (wide) Rect(262, 145, 202, 1, Ice.WithAlpha(70));
-            else Rect(0, 286, 256, 22, SKColors.White.WithAlpha(18));
-            DrawSource(item.Source, source, left, wide ? 175 : 297, width);
+            else Rect(0, grid.Card.Height - barHeight, 256, barHeight, SKColors.White.WithAlpha(18));
+            DrawSource(item.Source, source, left, wide ? 175 : grid.Card.Height - barHeight / 2f, width);
         }
         canvas.Restore();
     }

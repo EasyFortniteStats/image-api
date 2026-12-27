@@ -17,6 +17,34 @@ Locker, stats and shop images share a vertical blue gradient and a centered foot
 Stats and shop requests can supply a custom background in place of the gradient.
 The renderer reserves space for the footer before sizing the image for Discord.
 
+## Locker images
+
+Regular `POST /locker` pages of up to 500 items and Discord previews stay strictly
+below 20,000,000 bytes per JPEG. Pages of up to 200 items start at quality 100.
+Larger pages sample the artwork starting at quality 98 through 400 items and
+97 above that. The encoder checks the actual file size and searches for the
+highest quality that fits. It reduces dimensions only if quality 90 is too large.
+Previews start at quality 100 with a maximum side of 1,600 px.
+
+Requests with `lossless=true`, `preview=true` or more than 500 items return a
+full-resolution JPEG with a maximum side of 16,000 px. Portrait cards reserve
+extra space for larger rarity and source labels. The encoder samples the
+grid to target about 50 MB in one full encode, preserving full color resolution
+(4:4:4). The target is flexible. The legacy `lossless` flag selects this export
+mode and JPEG remains lossy. With `preview=true`, the response includes both
+the original and the Discord preview as `multipart/mixed`.
+
+Each API instance renders one full locker export or one shop grid above
+16 million pixels at a time. Regular locker pages use a separate slot.
+Smaller shop grids can render alongside either.
+
+Full exports require TurboJPEG for single-pass encoding. The Docker image
+includes it. For local development, install `libturbojpeg0-dev` on Ubuntu
+or `jpeg-turbo` via Homebrew on macOS. If the Homebrew library is outside
+the dynamic loader's search path, set
+`DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix jpeg-turbo)/lib:/usr/local/lib:/usr/lib"`
+when launching the API.
+
 ## Classic stats images
 
 `POST /stats` returns the Classic PNG. Choose `type=Normal` (the default,

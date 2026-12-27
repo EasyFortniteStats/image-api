@@ -5,10 +5,11 @@ import re
 import subprocess
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from random import Random
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 import httpx
 import pytest
@@ -50,6 +51,12 @@ def prepare_assets(root: Path, output: Path) -> None:
     terrain.paste("blue", (106, 75, 110, 78))
     terrain.save(maps / "coast.png")
     (maps / "invalid.png").write_bytes(b"invalid")
+
+    # High-contrast noise makes a full locker page expensive to encode as JPEG.
+    items = root / "data/images/locker/items"
+    items.mkdir(parents=True)
+    pixels = bytes(Random(0).choices((0, 255), k=256 * 256 * 3))
+    Image.frombytes("RGB", (256, 256), pixels).save(items / "noise.png")
 
 
 def wait_for_api(process: subprocess.Popen[bytes], log: Path) -> str:
@@ -112,13 +119,24 @@ def api() -> Iterator[httpx.Client]:
 
 
 @pytest.fixture
-def artwork() -> Iterator[tuple[str, list[str]]]:
+def artwork_gate() -> tuple[Event, Event]:
+    return Event(), Event()
+
+
+@pytest.fixture
+def artwork(artwork_gate: tuple[Event, Event]) -> Iterator[tuple[str, list[str]]]:
+    entered, release = artwork_gate
     requests: list[str] = []
     icon = (ROOT / "Assets/Images/Shop/vbucks_icon.png").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             requests.append(self.path)
+            if self.path == "/hold.png":
+                entered.set()
+                if not release.wait(timeout=15):
+                    self.send_error(504)
+                    return
             # Simulate a transient upstream decode failure.
             data = b"invalid" if requests == ["/retry.png"] else icon
             self.send_response(200)
@@ -127,7 +145,7 @@ def artwork() -> Iterator[tuple[str, list[str]]]:
             self.end_headers()
             self.wfile.write(data)
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, args=(0.05,))
         thread.start()
         try:

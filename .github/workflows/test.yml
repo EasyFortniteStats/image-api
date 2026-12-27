@@ -25,10 +25,10 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: tests/integration/uv.lock
-      - name: Install test font
+      - name: Install test font and TurboJPEG
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core libturbojpeg0-dev
       - name: Test release aliases
         run: bash .github/test-release-aliases.sh
       - name: Compile Image API

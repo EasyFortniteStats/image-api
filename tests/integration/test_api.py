@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from itertools import groupby
+from threading import Event
 
 import httpx
 import pytest
@@ -429,17 +431,41 @@ def test_locker_export_includes_a_bounded_preview(
         assert isinstance(original, JpegImagePlugin.JpegImageFile)
         assert original.quantization[0] == [1] * 64
         assert max(original.size) > 1600
-    with Image.open(BytesIO(thumbnail.split(b"\r\n\r\n", 1)[1])) as preview:
-        assert preview.format == "JPEG"
+    preview_data = thumbnail.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
+    assert len(preview_data) < 20_000_000
+    with Image.open(BytesIO(preview_data)) as preview:
+        assert isinstance(preview, JpegImagePlugin.JpegImageFile)
+        assert preview.quantization[0] == [1] * 64
+        assert JpegImagePlugin.get_sampling(preview) == 0
         assert max(preview.size) == 1600
         assert_footer(preview)
 
 
-def test_large_locker_lossless_overrides_page_quality(
+def test_detailed_locker_page_fits_discord_upload(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    item = {
+        **ITEM,
+        "id": "noise",
+        "name": "Legendary Outfit",
+        "description": "Legendary outfit from Season 1",
+        "source": "Battle Pass Season 1",
+    }
+    locker["items"] = [item] * 500
+    response = api.post("/locker", json=locker)
+    assert response.status_code == 200
+    # A full-quality version of this fixture exceeds 20 MB. Keep the highest fitting quality.
+    assert 18_000_000 < len(response.content) < 20_000_000
+    with Image.open(BytesIO(response.content)) as image:
+        assert image.format == "JPEG"
+        assert max(image.size) == 6144
+
+
+def test_locker_page_and_export_keep_maximum_quality_when_it_fits(
     api: httpx.Client, locker: dict[str, object]
 ) -> None:
     locker["items"] = [{**ITEM, "id": str(i)} for i in range(251)]
-    for query, maximum_quality in [("", False), ("?lossless=true", True)]:
+    for query in ("", "?lossless=true"):
         response = api.post("/locker" + query, json=locker)
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/jpeg"
@@ -447,7 +473,66 @@ def test_large_locker_lossless_overrides_page_quality(
         # coefficient in the JPEG luminance quantization table is one.
         with Image.open(BytesIO(response.content)) as image:
             assert isinstance(image, JpegImagePlugin.JpegImageFile)
-            assert (image.quantization[0] == [1] * 64) is maximum_quality
+            assert image.quantization[0] == [1] * 64
+            if query:
+                assert JpegImagePlugin.get_sampling(image) == 0
+            else:
+                assert len(response.content) < 20_000_000
+
+
+def test_locker_export_preserves_resolution_beyond_discord_limit(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    locker["items"] = [{**ITEM, "id": "noise"}] * 501
+    response = api.post("/locker", json=locker)
+    assert response.status_code == 200
+    # Allow for differences in fonts and artwork. Exports can exceed the target.
+    assert len(response.content) == pytest.approx(50_000_000, rel=0.2)
+    with Image.open(BytesIO(response.content)) as image:
+        assert isinstance(image, JpegImagePlugin.JpegImageFile)
+        assert max(image.size) > 6144
+        assert JpegImagePlugin.get_sampling(image) == 0
+        assert image.quantization[0] != [1] * 64
+
+
+def test_full_locker_caps_the_longest_side_at_16000(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    locker["items"] = [ITEM] * 4000
+    response = api.post("/locker", json=locker)
+    assert response.status_code == 200
+    # Inspect the JPEG header without allocating a second copy of the full raster.
+    with JpegImagePlugin.JpegImageFile(BytesIO(response.content)) as image:
+        assert max(image.size) == 16_000
+        assert JpegImagePlugin.get_sampling(image) == 0
+
+
+def test_export_enlarges_both_labels_without_overlapping(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    item = {
+        **ITEM,
+        "description": "RARE EMOTE",
+        "rarityColor": "#00ffff",
+        "sourceType": 0,
+        "source": "SEASON 4",
+    }
+    locker["items"] = [item] * 6
+
+    def line_heights(path: str) -> list[int]:
+        image = render(api, path, locker, "JPEG")
+        # Both grids are 1132 px wide. Isolate the first card below the diagonal.
+        caption = image.getchannel("G").crop((50, 448, 344, 572))
+        data = caption.tobytes()
+        width = caption.width
+        rows = (max(data[i : i + width]) > 150 for i in range(0, len(data), width))
+        return [sum(1 for _ in group) for lit, group in groupby(rows) if lit]
+
+    page = line_heights("/locker")
+    export = line_heights("/locker?lossless=true")
+    assert len(page) == len(export) == 3
+    assert export[1] > page[1]
+    assert export[2] > page[2]
 
 
 def test_locker_reuses_downloaded_artwork(
@@ -485,6 +570,44 @@ def shop_entry(url: str) -> dict[str, object]:
         "finalPrice": "250",
         "fallbackImageUrl": url,
     }
+
+
+def test_large_shop_queues_locker_exports_but_allows_small_requests(
+    api: httpx.Client,
+    locker: dict[str, object],
+    artwork: tuple[str, list[str]],
+    artwork_gate: tuple[Event, Event],
+) -> None:
+    origin, requests = artwork
+    entered, release = artwork_gate
+    row = {"id": "large", "entries": [shop_entry(origin + "/hold.png")]}
+    large = {"title": "Shop", "date": "Today", "sections": [row] * 36}
+    small = {"id": "small", "entries": [shop_entry(origin + "/small.png")]}
+    export = {**ITEM, "id": "queued-export", "imageUrl": origin + "/export.png"}
+    locker["items"] = [ITEM]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        shop = pool.submit(api.post, "/shop", json=large)
+        try:
+            assert entered.wait(timeout=5)
+            # A single-item full-resolution export must wait, even without a preview.
+            queued = pool.submit(
+                api.post, "/locker?lossless=true", json={**locker, "items": [export]}
+            )
+            assert api.post("/locker", json=locker, timeout=5).status_code == 200
+            assert (
+                api.post(
+                    "/shop", json={**large, "sections": [small]}, timeout=5
+                ).status_code
+                == 200
+            )
+            assert "/small.png" in requests
+            assert "/export.png" not in requests
+            assert not queued.done()
+        finally:
+            release.set()
+        assert shop.result().status_code == 200
+        assert queued.result().status_code == 200
+        assert "/export.png" in requests
 
 
 def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
