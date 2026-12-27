@@ -2,11 +2,12 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from itertools import groupby
+from re import findall
 from threading import Event
 
 import httpx
 import pytest
-from PIL import Image, ImageChops, JpegImagePlugin
+from PIL import Image, ImageChops, ImageOps, JpegImagePlugin
 
 
 def render(
@@ -417,10 +418,11 @@ def test_unicode_locker_names(api: httpx.Client, locker: dict[str, object]) -> N
     assert render(api, "/locker", locker, "JPEG") != image
 
 
+@pytest.mark.parametrize("count", [24, 80])
 def test_locker_export_includes_a_bounded_preview(
-    api: httpx.Client, locker: dict[str, object]
+    api: httpx.Client, locker: dict[str, object], count: int
 ) -> None:
-    locker["items"] = [ITEM] * 24
+    locker["items"] = [ITEM] * count
     response = api.post("/locker?preview=true&lossless=true", json=locker)
     assert response.status_code == 200
     content_type = response.headers["content-type"]
@@ -431,6 +433,10 @@ def test_locker_export_includes_a_bounded_preview(
         assert isinstance(original, JpegImagePlugin.JpegImageFile)
         assert original.quantization[0] == [1] * 64
         assert max(original.size) > 1600
+        assert_footer(original)
+        reference = ImageOps.scale(
+            original, 1600 / original.width, Image.Resampling.BILINEAR
+        )
     preview_data = thumbnail.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
     assert len(preview_data) < 20_000_000
     with Image.open(BytesIO(preview_data)) as preview:
@@ -439,6 +445,14 @@ def test_locker_export_includes_a_bounded_preview(
         assert JpegImagePlugin.get_sampling(preview) == 0
         assert max(preview.size) == 1600
         assert_footer(preview)
+        # Compare every scanline, including where two independently rendered strips meet.
+        assert preview.size == reference.size
+        diff = ImageChops.difference(reference, preview).convert("L").tobytes()
+        width = preview.width
+        assert (
+            max(sum(diff[i : i + width]) for i in range(0, len(diff), width))
+            < 15 * width
+        )
 
 
 def test_detailed_locker_page_fits_discord_upload(
@@ -495,16 +509,46 @@ def test_locker_export_preserves_resolution_beyond_discord_limit(
         assert image.quantization[0] != [1] * 64
 
 
-def test_full_locker_caps_the_longest_side_at_16000(
-    api: httpx.Client, locker: dict[str, object]
+@pytest.mark.parametrize("count", [4000, 10000])
+def test_full_locker_decodes_across_restart_intervals(
+    api: httpx.Client, locker: dict[str, object], count: int
 ) -> None:
-    locker["items"] = [ITEM] * 4000
+    locker["items"] = [ITEM] * count
     response = api.post("/locker", json=locker)
     assert response.status_code == 200
-    # Inspect the JPEG header without allocating a second copy of the full raster.
     with JpegImagePlugin.JpegImageFile(BytesIO(response.content)) as image:
         assert max(image.size) == 16_000
         assert JpegImagePlugin.get_sampling(image) == 0
+        restarts = findall(rb"\xff([\xd0-\xd7])", response.content)
+        assert [code[0] for code in restarts] == [
+            0xD0 + i % 8 for i in range((image.height - 1) // 256)
+        ]
+        # Decode to the very last partial strip without allocating a second 16k bitmap.
+        image.draft("RGB", (1600, 900))
+        image.load()
+        assert_blue_gradient(image)
+        assert_footer(image)
+
+
+def test_full_locker_carries_cards_across_strips(
+    api: httpx.Client, locker: dict[str, object]
+) -> None:
+    # This grid has a partial final row and a width that isn't a multiple of 8.
+    locker["items"] = [ITEM] * 5
+    original = render(api, "/locker?lossless=true", locker, "JPEG")
+    assert original.width % 8
+    assert_footer(original)
+    for index in (0, 4):
+        items = [ITEM] * 5
+        items[index] = {**ITEM, "rarity": "rare"}
+        changed = render(
+            api, "/locker?lossless=true", {**locker, "items": items}, "JPEG"
+        )
+        bounds = ImageChops.difference(original, changed).getbbox()
+        assert bounds is not None
+        # The changed card background must extend across at least one restart.
+        assert bounds[1] // 256 < bounds[3] // 256
+        assert bounds[3] - bounds[1] > 280
 
 
 def test_export_enlarges_both_labels_without_overlapping(

@@ -32,19 +32,31 @@ public class AccountImageController(
         using var parts = preview ? new MultipartContent("mixed") : null;
         using (await namedLock.LockAsync(slot, cancellationToken))
         using (var client = clientFactory.CreateClient())
-        using (var bitmap = new SKBitmap(grid.ImageInfo()))
         {
             var artwork = new LockerArtwork(client, namedLock, logger);
-            await LockerRenderer.Draw(bitmap, grid, locker, assets, artwork, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+            if (!fullResolution)
+            {
+                using var bitmap = new SKBitmap(grid.ImageInfo());
+                await LockerRenderer.Draw(bitmap, grid, locker, assets, artwork, cancellationToken);
+                var data = LockerEncoder.Page(bitmap, count, cancellationToken);
+                return File(data.AsStream(true), "image/jpeg");
+            }
 
-            var data = fullResolution
-                ? LockerEncoder.Export(bitmap, count, cancellationToken)
-                : LockerEncoder.Page(bitmap, count, cancellationToken);
-            if (parts is null) return File(data.AsStream(true), "image/jpeg");
-
-            parts.Add(JpegPart(data));
-            parts.Add(JpegPart(LockerEncoder.Preview(bitmap, cancellationToken)));
+            // Only the compressed JPEG goes to disk. MVC or the multipart response owns it on success.
+            var original = CreateExportStream();
+            try
+            {
+                var thumbnail = await LockerRenderer.DrawExport(original, preview, grid, locker, assets, artwork,
+                    cancellationToken);
+                if (parts is null) return File(original, "image/jpeg");
+                parts.Add(JpegPart(original));
+                parts.Add(JpegPart(thumbnail!.AsStream(true)));
+            }
+            catch
+            {
+                await original.DisposeAsync();
+                throw;
+            }
         }
 
         // Release the raster and the render slot before waiting for the client to read the JPEGs.
@@ -53,9 +65,22 @@ public class AccountImageController(
         return new EmptyResult();
     }
 
-    private static StreamContent JpegPart(SKData data)
+    private static FileStream CreateExportStream()
     {
-        var part = new StreamContent(data.AsStream(true));
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            Options = FileOptions.DeleteOnClose | FileOptions.SequentialScan | FileOptions.Asynchronous
+        };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options);
+    }
+
+    private static StreamContent JpegPart(Stream stream)
+    {
+        var part = new StreamContent(stream);
         part.Headers.ContentType = new("image/jpeg");
         return part;
     }

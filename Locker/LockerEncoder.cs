@@ -7,6 +7,9 @@ internal static class LockerEncoder
     private const int UploadLimit = 20_000_000;
     private const int ExportTarget = 50_000_000;
     private const int MinPageQuality = 90;
+    private const int PreviewSide = 1600;
+
+    public static bool NeedsExportSample(SKImageInfo info) => (long)info.Width * info.Height >= ExportTarget / 2;
 
     public static SKData Page(SKBitmap bitmap, int count, CancellationToken token)
     {
@@ -18,21 +21,29 @@ internal static class LockerEncoder
         return Upload(bitmap, Math.Min(100, quality + 1), color, token);
     }
 
-    public static SKData Preview(SKBitmap bitmap, CancellationToken token)
+    public static int PreviewDivisor(SKImageInfo info)
     {
-        token.ThrowIfCancellationRequested();
-        var scale = 1600d / Math.Max(bitmap.Width, bitmap.Height);
-        using var preview = scale < 1 ? Resize(bitmap, scale) : null;
-        return Upload(preview ?? bitmap, 100, SKJpegEncoderDownsample.Downsample444, token);
+        // Integer strip boundaries keep the resize filter from clamping across a visible seam.
+        var divisor = 1;
+        while (Math.Max(info.Width, info.Height) >= 2 * PreviewSide * divisor) divisor *= 2;
+        return divisor;
     }
 
-    public static SKData Export(SKBitmap bitmap, int count, CancellationToken token)
+    public static SKData Preview(SKBitmap reduced, SKImageInfo original, CancellationToken token)
     {
-        // Keep full color detail for small labels. The CDN target is soft, so encode the full grid once.
-        var start = count switch { <= 500 => 100, <= 1500 => 90, _ => 75 };
-        var quality = EstimateQuality(bitmap, start, 70, ExportTarget, LockerExportJpeg.Encode, token);
         token.ThrowIfCancellationRequested();
-        return LockerExportJpeg.Encode(bitmap, quality);
+        var scale = Math.Min(1, (double)PreviewSide / Math.Max(original.Width, original.Height));
+        var info = original.WithSize((int)Math.Round(original.Width * scale), (int)Math.Round(original.Height * scale));
+        using var preview = reduced.Info.Size == info.Size ? null : reduced.Resize(info, ImageUtils.Resize)
+            ?? throw new InvalidOperationException("Locker preview resize failed.");
+        return Upload(preview ?? reduced, 100, SKJpegEncoderDownsample.Downsample444, token);
+    }
+
+    public static int ExportQuality(SKBitmap sample, LockerGrid grid, CancellationToken token)
+    {
+        var start = grid.Count switch { <= 500 => 100, <= 1500 => 90, _ => 75 };
+        var budget = (long)ExportTarget * grid.Columns / grid.Count;
+        return FindQuality(sample, start, 70, budget, LockerExportJpeg.Encode, token);
     }
 
     private static SKData Upload(SKBitmap bitmap, int quality, SKJpegEncoderDownsample color, CancellationToken token)
@@ -111,7 +122,12 @@ internal static class LockerEncoder
                 throw new InvalidOperationException("Could not sample locker artwork.");
         }
 
-        var budget = (long)target * sample.Width / bitmap.Width;
+        return FindQuality(sample, start, minimum, (long)target * sample.Width / bitmap.Width, encode, token);
+    }
+
+    private static int FindQuality(SKBitmap sample, int start, int minimum, long budget,
+        Func<SKBitmap, int, SKData> encode, CancellationToken token)
+    {
         var low = minimum;
         var high = 100;
         var quality = start;

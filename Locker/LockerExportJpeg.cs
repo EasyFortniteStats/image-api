@@ -28,7 +28,7 @@ internal static class LockerExportJpeg
                     format, ref buffer, ref size, Subsampling444, quality, AccurateDct) != 0)
                 throw new InvalidOperationException("Locker JPEG encoding failed.");
 
-            // Transfer the native buffer to the response stream without copying the entire JPEG.
+            // Let the strip writer read the native buffer directly and release it after each strip.
             var data = SKData.Create(buffer, checked((int)size.Value), static (ptr, _) => Free(ptr));
             buffer = IntPtr.Zero;
             return data;
