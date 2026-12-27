@@ -1,5 +1,6 @@
 using EasyFortniteStats_ImageApi.Models;
 using SkiaSharp;
+using static EasyFortniteStats_ImageApi.ImageBranding;
 
 namespace EasyFortniteStats_ImageApi;
 
@@ -19,8 +20,6 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
         HeaderHeight + 2 * BubbleHeight + BubbleGap + FooterHeight +
         (type == StatsType.Normal ? BubbleGap + TeamsHeight : 0));
 
-    private static readonly SKColor Ink = new(8, 24, 64);
-    private static readonly SKColor Gold = new(255, 227, 76);
     private static readonly SKColor Ice = new(206, 234, 255);
     private static readonly SKColor White = SKColors.White;
     private static readonly string[] Labels = ["Games", "Wins", "Win rate", "Kills", "K/D"];
@@ -52,14 +51,15 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
         if (!_competitive)
             modes.Add(new("Teams", await Icon("PlaylistIcons/teams"), stats.Teams!));
 
-        ShadeHeader(HeaderHeight);
+        if (backdrop is not null)
+            ShadeHeader(HeaderHeight);
         await Identity(inputs, 56, HeaderHeight / 2f, _competitive ? 520 : 544);
         Divider(_competitive ? 598 : 630, HeaderHeight / 2f);
         await Summary(HeaderHeight / 2f);
 
         var area = new SKRect(Margin, HeaderHeight, Width - Margin, canvas.DeviceClipBounds.Height - FooterHeight);
         DrawBubbles(modes, area);
-        await ImageBranding.DrawFooter(canvas, assets, Width, canvas.DeviceClipBounds.Height);
+        await DrawFooter(canvas, assets, Width, canvas.DeviceClipBounds.Height);
     }
 
     private void ShadeHeader(float height)
@@ -75,7 +75,7 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
 
     private async Task Identity(string[] inputs, float x, float center, float width)
     {
-        var wrap = await ImageBranding.DrawIdentity(canvas, assets, stats.PlayerName,
+        var wrap = await DrawIdentity(canvas, assets, stats.PlayerName,
             stats.IsVerified ? stats.UserName : null, x, center - 32, width, 56, stats.IsVerified);
         var y = center + (wrap ? 62 : 42);
         var mode = _competitive ? "Competitive" : "Battle Royale";
@@ -201,17 +201,17 @@ internal sealed class StatsRenderer(SKCanvas canvas, Stats stats, StatsType type
     {
         var panel = SKRect.Create(area.Left, area.Top + 20, area.Width, area.Height - 20);
         if (backdrop is not null)
-            canvas.DrawRoundRect(panel, 30, 30, backdrop);
+            canvas.DrawRoundRect(panel, CardRadius, CardRadius, backdrop);
 
         using var paint = new SKPaint { IsAntialias = true, Color = Ink.WithAlpha(overall ? (byte)204 : (byte)169) };
-        canvas.DrawRoundRect(panel, 30, 30, paint);
+        canvas.DrawRoundRect(panel, CardRadius, CardRadius, paint);
 
         // The title straddles the top edge like the original stats image.
         var left = area.Left + 23;
         using var label = new SKFont(_display, 32);
         var width = label.MeasureText(mode.Name) + 86;
-        paint.Color = overall ? Gold : new SKColor(26, 102, 222);
-        canvas.DrawRoundRect(left, area.Top, width, 50, 25, 25, paint);
+        paint.Color = overall ? Gold : new SKColor(19, 75, 171);
+        DrawBadge(canvas, SKRect.Create(left, area.Top, width, 50), paint);
         if (overall)
             Crown(left + 32, area.Top + 25, 32, Ink);
         else

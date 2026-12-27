@@ -34,8 +34,7 @@ public class StatsImageController(
         using var bitmap = new SKBitmap(info);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
-        using var clip = new SKRoundRect(info.Rect, 36);
-        canvas.ClipRoundRect(clip, antialias: true);
+        ImageBranding.ClipFrame(canvas, info.Rect);
         var hasArtwork = DrawBackground(canvas, info, stats.BackgroundImagePath);
         using var backdrop = hasArtwork ? BlurArtwork(bitmap) : null;
         await new StatsRenderer(canvas, stats, type, assets, backdrop).Draw(inputs);

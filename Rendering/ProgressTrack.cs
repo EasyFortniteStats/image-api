@@ -4,7 +4,7 @@ namespace EasyFortniteStats_ImageApi;
 
 internal readonly record struct ProgressTrack(SKColor Start, SKColor End)
 {
-    public static readonly ProgressTrack BattlePass = new(new(255, 230, 76), new(255, 167, 53));
+    public static readonly ProgressTrack BattlePass = new(ImageBranding.Gold, new(255, 167, 53));
     public static readonly ProgressTrack Rank = new(new(44, 178, 255), new(107, 249, 255));
 
     public void Draw(SKCanvas canvas, float x, float centerY, float width, float progress)

@@ -38,7 +38,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
             if (owned)
             {
                 using var outline = new SKPaint { Color = Mint, IsAntialias = true };
-                const int radius = ShopArtwork.Radius + 3;
+                const int radius = ImageBranding.CardRadius + 3;
                 canvas.DrawRoundRect(-3, -3, card.Width + 6, card.Height + 6, radius, radius, outline);
             }
             using var image = SKImage.FromPixelCopy(
@@ -56,10 +56,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         var bounds = SKRect.Create(grid.Width, grid.Height);
         canvas.Clear();
         if (!opaque)
-        {
-            using var mask = new SKRoundRect(bounds, 36);
-            canvas.ClipRoundRect(mask, antialias: true);
-        }
+            ImageBranding.ClipFrame(canvas, bounds);
         ImageBranding.DrawBackground(canvas, grid.Width, grid.Height);
         if (file is not { Exists: true })
             return;
@@ -99,22 +96,23 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         if (shop.CreatorCode?.Trim() is { Length: > 0 } value &&
             shop.CreatorCodeTitle?.Trim() is { Length: > 0 } label)
         {
-            titleWidth = available * .52f;
-            CreatorCode(label.ToUpperInvariant(), value, width - x, available * .36f, height);
+            titleWidth = available * .56f;
+            CreatorCode(label.ToUpperInvariant(), value, width - x, available * .38f, height);
         }
 
-        Heading(shop.Title, x, height * .38f, height * .52f, titleWidth);
         using var paint = White();
+        using var title = new SKFont(_display, height * .46f);
         using var date = new SKFont(_medium, height * .18f);
-        Fit(date, shop.Date, titleWidth);
-        canvas.DrawAlignedText(shop.Date, new SKPoint(x, height * .76f), date, paint,
-            verticalAlignment: VerticalTextAlignment.Center);
+        new ImageText(shop.Title.ToUpperInvariant(), title, paint)
+            .Draw(canvas, x, height * .38f, titleWidth, height * .34f);
+        new ImageText(shop.Date, date, paint)
+            .Draw(canvas, x, height * .70f, titleWidth, height * .16f);
     }
 
     private void CreatorCode(string label, string value, float right, float width, float header)
     {
-        // Keep the badge compact even on a shop with only one column.
-        var height = Math.Min(header, width * .30f);
+        // Match the title and date together, then cap the badge on narrow grids.
+        var height = Math.Min(header * .85f, width * .40f);
         var top = (header - height) / 2;
 
         // The localized label and the code have independent font sizes.
@@ -137,13 +135,13 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
             verticalAlignment: VerticalTextAlignment.Center);
         var tag = SKRect.Create(left + labelWidth + gap, center - height * .11f, adWidth, height * .22f);
         paint.Color = new SKColor(213, 6, 90);
-        canvas.DrawRoundRect(tag, height * .03f, height * .03f, paint);
+        ImageBranding.DrawBadge(canvas, tag, paint);
         paint.Color = SKColors.White;
         canvas.DrawAlignedText("#AD", tag, ad, paint, SKTextAlign.Center, VerticalTextAlignment.Center);
 
-        paint.Color = new SKColor(255, 227, 67);
-        canvas.DrawRoundRect(box, height * .06f, height * .06f, paint);
-        paint.Color = new SKColor(8, 24, 64);
+        paint.Color = ImageBranding.Gold;
+        ImageBranding.DrawBadge(canvas, box, paint);
+        paint.Color = ImageBranding.Ink;
         canvas.DrawAlignedText(value, box, code, paint, SKTextAlign.Center, VerticalTextAlignment.Center);
     }
 
@@ -234,7 +232,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         canvas.Save();
         canvas.Translate(x + 5, y);
         canvas.Skew(-.19f, 0);
-        canvas.DrawRoundRect(0, 0, length, 26, 6, 6, paint);
+        ImageBranding.DrawBadge(canvas, SKRect.Create(length, 26), paint);
         canvas.Restore();
         paint.Color = ShopArtwork.Color(banner.Colors[1], SKColors.Black);
         canvas.DrawAlignedText(label, new SKPoint(x + 2 + length / 2, y + 13), font, paint,

@@ -6,6 +6,8 @@ import httpx
 import pytest
 from PIL import Image, ImageChops, JpegImagePlugin
 
+GOLD = (255, 230, 76)
+
 
 def render(
     api: httpx.Client, path: str, body: Mapping[str, object], fmt: str = "PNG"
@@ -22,11 +24,22 @@ def render(
 def assert_blue_gradient(image: Image.Image) -> None:
     # Sample both margins away from titles, cards and the footer. Allow JPEG rounding.
     for x in (8, image.width - 9):
-        middle = image.getpixel((x, image.height // 2))
-        lower = image.getpixel((x, image.height * 3 // 4))
-        assert isinstance(middle, tuple) and isinstance(lower, tuple)
-        assert middle[:3] == pytest.approx((16, 79, 196), abs=5)
-        assert lower[:3] == pytest.approx((15, 58, 154), abs=5)
+        for y, expected in (
+            (image.height // 10, (14, 109, 214)),
+            (image.height // 2, (16, 79, 196)),
+            (image.height * 3 // 4, (15, 58, 154)),
+        ):
+            pixel = image.getpixel((x, y))
+            assert isinstance(pixel, tuple)
+            assert pixel[:3] == pytest.approx(expected, abs=5)
+
+
+def assert_card_corner(image: Image.Image, x: int, y: int, scale: float = 1) -> None:
+    # An 18px corner meets the diagonal about 5px in. Leave room for JPEG bleed.
+    outer, inner = round(3 * scale), round(7 * scale)
+    background = image.getpixel((8, y + outer))
+    assert image.getpixel((x + outer, y + outer)) == pytest.approx(background, abs=16)
+    assert image.getpixel((x + inner, y + inner)) != pytest.approx(background, abs=25)
 
 
 def assert_footer(image: Image.Image, height: int | None = None) -> None:
@@ -85,7 +98,7 @@ def test_progress_layout_and_gradient(api: httpx.Client, bar_text: str | None) -
         assert bar.size == (1132, 160)
         assert max(bar.crop((32, 12, 852, 88)).convert("L").tobytes()) > 210
         y, last = 118, 565
-        start, end = (255, 230, 76), (255, 167, 53)
+        start, end = GOLD, (255, 167, 53)
     else:
         assert bar.size == (1132, 112)
         y, last = 56, 471
@@ -247,7 +260,7 @@ def test_battle_pass_uses_fixed_gradient(
 
     # The level text sets the bar's starting point, which varies with the font.
     row = image.crop((790, 131, 1004, 132)).convert("RGB").get_flattened_data()
-    assert any(pixel == pytest.approx((255, 230, 76), abs=2) for pixel in row)
+    assert any(pixel == pytest.approx(GOLD, abs=2) for pixel in row)
     assert any(pixel == pytest.approx((255, 167, 53), abs=2) for pixel in row)
 
 
@@ -260,6 +273,8 @@ def test_cached_stats_template_keeps_players_separate(
     again = render(api, "/stats", stats)
     assert first.size == (1505, 964)
     assert_blue_gradient(first)
+    assert_card_corner(first, 40, 228)
+    assert first.getpixel((74, 233)) == (*GOLD, 255)  # Overall badge
     assert_footer(first)
     changes = ImageChops.difference(first, other).getbbox(alpha_only=False)
     assert changes is not None and changes[3] < 159
@@ -373,6 +388,8 @@ def test_locker_preserves_item_order_across_rows(
     normal = render(api, "/locker", locker, "JPEG")
     assert normal.size == (1132, 1047)
     assert_blue_gradient(normal)
+    assert_card_corner(normal, 22, 126, scale=1132 / 828)
+    assert normal.getpixel((49, 40)) == pytest.approx(GOLD, abs=5)  # Locker badge
     assert_footer(normal)
     locker["items"] = [last, *middle, first]
     swapped = render(api, "/locker", locker, "JPEG")
@@ -503,8 +520,9 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
         ],
     }
     public = render(api, "/shop", shop)
-    assert public.size == (1232, 829)
+    assert public.size == (1232, 713)
     assert_blue_gradient(public)
+    assert_card_corner(public, 80, 288)
     assert_footer(public)
     assert render(api, "/shop", {**shop, "date": "Heute"}) != public
     assert render(api, "/shop", {**shop, "title": "Store"}) != public
@@ -516,7 +534,7 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
         render(api, "/shop", {**shop, "creatorCodeTitle": "Code", "creatorCode": "  "})
         == public
     )
-    assert creator.crop((0, 338, *creator.size)) == public.crop((0, 338, *public.size))
+    assert creator.crop((0, 222, *creator.size)) == public.crop((0, 222, *public.size))
     assert render(api, "/shop", shop) == public
     assert requests == ["/item.png"]
 
@@ -566,8 +584,9 @@ def test_long_shop_name_preserves_adjacent_card_and_price(
     assert 370 < top < bottom < 444
 
 
+@pytest.mark.parametrize(("rows", "height"), [(1, 222), (12, 338)])
 def test_creator_code_and_translated_label_fit_independently(
-    api: httpx.Client, artwork: tuple[str, list[str]]
+    api: httpx.Client, artwork: tuple[str, list[str]], rows: int, height: int
 ) -> None:
     origin, requests = artwork
     shop = {
@@ -575,7 +594,8 @@ def test_creator_code_and_translated_label_fit_independently(
         "date": "Today",
         "creatorCodeTitle": "Creator code",
         "creatorCode": "EASYFNSTATS",
-        "sections": [{"id": "daily", "entries": [shop_entry(origin + "/item.png")]}],
+        "sections": [{"id": "daily", "entries": [shop_entry(origin + "/item.png")]}]
+        * rows,
     }
     image = render(api, "/shop", shop).convert("RGB")
     localized = render(
@@ -585,13 +605,17 @@ def test_creator_code_and_translated_label_fit_independently(
     label = ImageChops.difference(image, localized.convert("RGB")).getbbox()
     # Locate the yellow badge on the blue header. Its label can recenter when
     # a different code changes the badge width, even with the same translation.
-    header = image.crop((0, 0, image.width, 338))
+    header = image.crop((0, 0, image.width, height))
     badge = ImageChops.subtract(
         header.getchannel("G"), header.getchannel("B")
     ).getbbox()
     assert label is not None and badge is not None
+    assert header.getpixel((badge[0] + 8, (badge[1] + badge[3]) // 2)) == GOLD
     assert min(label[0], badge[0]) > image.width // 2
     assert label[3] < badge[1] < badge[3] < header.height
+    # The creator block should span roughly half the header, centered vertically.
+    assert 0.4 * height < badge[3] - label[1] < 0.65 * height
+    assert (badge[3] + label[1]) / 2 == pytest.approx(height / 2, abs=height * 0.05)
     assert badge[2] - badge[0] <= image.width // 3
     assert ImageChops.difference(image, changed.convert("RGB")).crop(badge).getbbox()
     assert requests == ["/item.png"]
@@ -637,7 +661,7 @@ def test_full_shop_wraps_instead_of_leaving_one_row_at_the_bottom(
     image = render(api, "/shop", shop)
     # The PNG pixel budget scales large shops. Sample the red fill inside each card.
     width = 96 + columns * 1136
-    header = max(338, round(width * 0.07))
+    header = round(width * 0.07)  # These wide grids use the 7% minimum.
     height = header + depth * 442 - 16 + round(width * 80 / 1505)
     assert image.width / image.height == pytest.approx(width / height, abs=0.001)
     red = image.getchannel("R")

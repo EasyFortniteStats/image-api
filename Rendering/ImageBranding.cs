@@ -5,7 +5,21 @@ namespace EasyFortniteStats_ImageApi;
 internal static class ImageBranding
 {
     private const string Domain = "EasyFnStats.com";
-    private static readonly SKColor Ink = new(8, 24, 64);
+    public static readonly SKColor Ink = new(8, 24, 64);
+    public static readonly SKColor Gold = new(255, 230, 76);
+    public const int CardRadius = 18;
+
+    public static void ClipFrame(SKCanvas canvas, SKRect bounds)
+    {
+        using var frame = new SKRoundRect(bounds, CardRadius * 2);
+        canvas.ClipRoundRect(frame, antialias: true);
+    }
+
+    public static void DrawBadge(SKCanvas canvas, SKRect bounds, SKPaint paint)
+    {
+        var radius = bounds.Height * .22f;
+        canvas.DrawRoundRect(bounds, radius, radius, paint);
+    }
 
     public static int FooterHeight(int width) => Math.Max(32, (int)Math.Round(width * 80d / 1505));
 
@@ -78,7 +92,7 @@ internal static class ImageBranding
         var y = wrap ? centerY + size * .48f : centerY;
         var height = size * (wrap ? .72f : .86f);
         paint.Color = new SKColor(88, 101, 242);
-        canvas.DrawRoundRect(left, y - height / 2, badgeWidth, height, size * .23f, size * .23f, paint);
+        DrawBadge(canvas, SKRect.Create(left, y - height / 2, badgeWidth, height), paint);
         var discord = await assets.GetBitmap(ImageAssets.Discord);
         if (discord != null) DrawIcon(canvas, discord, left + size * .43f, y, size * .54f);
         paint.Color = SKColors.White;

@@ -24,8 +24,8 @@ internal sealed record ShopGrid(int Width, int Height, string? Heading, List<Sho
     // Favor slightly narrower windows, as in the locker gallery.
     private const double GalleryAspect = 1.55;
 
-    // Scale both header variants identically so changing the creator code never moves the cards.
-    internal static int HeaderHeight(int width) => Math.Max(338, (int)Math.Round(width * .07));
+    // Keep the header between 7% and 18% of the width, with or without a creator code.
+    internal static int HeaderHeight(int width) => (int)Math.Round(Math.Clamp(338d, width * .07, width * .18));
 
     internal static bool TryCreate(ShopSection[] rows, bool full, string? heading,
         [NotNullWhen(true)] out ShopGrid? grid)

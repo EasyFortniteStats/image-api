@@ -1,17 +1,16 @@
 using EasyFortniteStats_ImageApi.Models;
 using SkiaSharp;
+using static EasyFortniteStats_ImageApi.ImageBranding;
 
 namespace EasyFortniteStats_ImageApi;
 
 internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypeface display, SKTypeface body)
     : IDisposable
 {
-    private static readonly SKColor Ink = new(7, 18, 53);
     private static readonly SKColor Ice = new(189, 225, 255);
-    private static readonly SKColor Gold = new(255, 227, 48);
     private readonly SKPaint _fill = new() { IsAntialias = true };
     private readonly SKPaint _text = new() { IsAntialias = true };
-    private readonly SKRoundRect _clip = new(SKRect.Create(grid.Card.Width, grid.Card.Height), 13);
+    private readonly SKRoundRect _clip = new(SKRect.Create(grid.Card.Width, grid.Card.Height), CardRadius);
     private static readonly SKSamplingOptions Linear = new(SKFilterMode.Linear);
     private readonly SKPaint _symbol = new() { IsAntialias = true };
     private readonly SKFont _title = new(display, grid.WideCards ? 36 : 27);
@@ -53,7 +52,7 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         var w = grid.Width;
         var h = grid.Height;
         var header = grid.Header;
-        ImageBranding.DrawBackground(canvas, w, h);
+        DrawBackground(canvas, w, h);
 
         var center = header / 2f;
         var margin = grid.Margin;
@@ -63,16 +62,17 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         canvas.Save();
         canvas.Translate(margin + badge * .13f, center);
         canvas.Skew(-.18f, 0);
-        Rect(0, -badge / 2, badge, badge, Gold);
+        _fill.Color = Gold;
+        DrawBadge(canvas, SKRect.Create(0, -badge / 2, badge, badge), _fill);
         canvas.Restore();
         _symbol.ColorFilter = filter;
         Icon(lockerIcon, margin + badge * .63f, center, badge * .76f);
         _symbol.ColorFilter = null;
 
         var start = margin + badge * 1.5f;
-        await ImageBranding.DrawIdentity(canvas, assets, locker.PlayerName, locker.UserName,
+        await DrawIdentity(canvas, assets, locker.PlayerName, locker.UserName,
             start, center, w - start - margin, header * .52f);
-        await ImageBranding.DrawFooter(canvas, assets, w, h);
+        await DrawFooter(canvas, assets, w, h);
     }
 
     private void DrawCard(int index, LockerItem item, SKBitmap? icon, SKBitmap? background, SKBitmap? source)

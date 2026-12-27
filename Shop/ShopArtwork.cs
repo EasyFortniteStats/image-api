@@ -5,7 +5,6 @@ namespace EasyFortniteStats_ImageApi;
 internal static class ShopArtwork
 {
     internal const int Overhang = 24;
-    internal const int Radius = 18;
 
     // Only artwork and its gradients live here. Prices, promotions and ownership are request-specific.
     internal static byte[] Draw(ShopGrid.Card card, SKBitmap? image, bool fallback)
@@ -18,7 +17,7 @@ internal static class ShopArtwork
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear();
         canvas.Translate(0, Overhang);
-        using var corners = new SKRoundRect(rect, Radius);
+        using var corners = new SKRoundRect(rect, ImageBranding.CardRadius);
         using var fill = new SKPaintSafe { IsAntialias = true };
         var colors = entry.BackgroundColors;
         var blue = new SKColor(52, 136, 217);
@@ -55,7 +54,8 @@ internal static class ShopArtwork
                 var (destination, overhang) = Placement(card, image, fallback);
                 if (overhang)
                 {
-                    using var mask = new SKRoundRect(new SKRect(0, -Overhang - Radius, width, height), Radius);
+                    const int radius = ImageBranding.CardRadius;
+                    using var mask = new SKRoundRect(new SKRect(0, -Overhang - radius, width, height), radius);
                     canvas.ClipRoundRect(mask, antialias: true);
                 }
                 else
@@ -68,7 +68,7 @@ internal static class ShopArtwork
             canvas.Restore();
         }
 
-        var shade = Color(entry.TextBackgroundColor, new SKColor(10, 23, 58));
+        var shade = Color(entry.TextBackgroundColor, ImageBranding.Ink);
         // Some offers supply the same pastel for every stop, including the text backdrop.
         var brightness = .2126f * shade.Red + .7152f * shade.Green + .0722f * shade.Blue;
         if (brightness > 68)
