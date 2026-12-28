@@ -76,14 +76,16 @@ center offsets in `Utils/DropRenderer.cs` when the island changes.
 
 ## Progress bars
 
-`POST /utils/progressBar` takes a fractional `progress` from 0 to 1 and a
-formatted `text` label such as `"69%"`. It returns a 1132 × 112 PNG with a cyan
-track beside the label. Include a nonblank `barText` such as
-`"55,200 / 80,000 XP"` for a 1132 × 160 PNG with both labels above a gold track.
-Both layouts render at twice the intended 566 px desktop display width.
+`POST /utils/progressBar` takes a fractional `progress` from 0 to 1 and
+requires `gradientColors` with exactly two hex colors, start then end.
+A missing or invalid gradient returns HTTP 400, even at zero progress.
 
-Set `gradientColors` to two hex colors such as `["#8C55FF", "#FF72AD"]` to
-override the fill in either layout. Omit it to use the stats colors.
+- Battle Royale cyan — `{"progress": 0.252, "gradientColors": ["#2CB2FF", "#6BF9FF"]}`
+- Battle Pass gold — `{"progress": 0.252, "gradientColors": ["#FFE64C", "#FFA735"]}`
+
+The response is a transparent 1132 × 18 PNG for display at 566 × 9 px.
+Display localized percentages and XP totals above the image in the client.
+The API ignores legacy `text` and `barText` fields.
 
 ## Releases
 

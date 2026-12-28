@@ -7,6 +7,8 @@ import pytest
 from PIL import Image, ImageChops, JpegImagePlugin
 
 GOLD = (255, 230, 76)
+BATTLE_ROYALE_GRADIENT = ["#2CB2FF", "#6BF9FF"]
+BATTLE_PASS_GRADIENT = ["#FFE64C", "#FFA735"]
 
 
 def render(
@@ -71,78 +73,92 @@ def test_authentication_precedes_model_validation(
 
 
 @pytest.mark.parametrize(
-    ("progress", "width"), [(-1, 0), (0, 0), (0.01, 9), (0.5, 440), (1, 880), (2, 880)]
+    ("progress", "width"),
+    [(-1, 0), (0, 0), (0.01, 11), (0.252, 285), (0.5, 566), (1, 1132), (2, 1132)],
 )
 def test_progress_fill(api: httpx.Client, progress: float, width: int) -> None:
     bar = render(
         api,
         "/utils/progressBar",
-        {
-            "text": "50%",
-            "progress": progress,
-            "gradientColors": ["#ff0000", "#0000ff"],
-        },
+        {"progress": progress, "gradientColors": BATTLE_ROYALE_GRADIENT},
     )
-    # The red-to-blue fill has no green. Allow for the antialiased ends.
-    green = bar.getchannel("G").crop((32, 56, 912, 57))
-    assert sum(green.histogram()[:50]) == pytest.approx(width, abs=1)
+    assert bar.size == (1132, 18)
+    # Only the fill is opaque. Allow one antialiased pixel at the rounded end.
+    alpha = bar.getchannel("A").crop((0, 9, 1132, 10))
+    assert sum(alpha.histogram()[172:]) == pytest.approx(width, abs=1)
 
 
-@pytest.mark.parametrize("bar_text", [None, "  ", "55,200 / 80,000 XP"])
-def test_progress_layout_and_gradient(api: httpx.Client, bar_text: str | None) -> None:
-    body: dict[str, object] = {"text": "50%", "progress": 0.5}
-    if bar_text is not None:
-        body["barText"] = bar_text
-    bar = render(api, "/utils/progressBar", body)
-    if bar_text and bar_text.strip():
-        assert bar.size == (1132, 160)
-        assert max(bar.crop((32, 12, 852, 88)).convert("L").tobytes()) > 210
-        y, last = 118, 565
-        start, end = GOLD, (255, 167, 53)
-    else:
-        assert bar.size == (1132, 112)
-        y, last = 56, 471
-        start, end = (44, 178, 255), (107, 249, 255)
-    assert bar.getpixel((284, 4)) == (10, 36, 88, 255)
-    assert bar.getchannel("A").getpixel((0, 0)) == 0
-    assert max(bar.crop((940, 12, 1100, 88)).convert("L").tobytes()) > 210
-    rgb = bar.convert("RGB")
-    assert rgb.getpixel((33, y)) == pytest.approx(start, abs=2)
-    assert rgb.getpixel((last - 1, y)) == pytest.approx(end, abs=2)
-
-    body["gradientColors"] = ["#ff0000", "#0000ff"]
-    custom = render(api, "/utils/progressBar", body).convert("RGB")
-    assert custom.size == bar.size
-    assert custom.getpixel((33, y)) == pytest.approx((255, 0, 0), abs=3)
-    assert custom.getpixel((last - 1, y)) == pytest.approx((0, 0, 255), abs=3)
+@pytest.mark.parametrize("progress", [1 / 80_000, 0.001, 0.005, 0.01, 0.015])
+def test_small_progress_stays_inside_track(api: httpx.Client, progress: float) -> None:
+    path = "/utils/progressBar"
+    body = {"gradientColors": BATTLE_PASS_GRADIENT}
+    empty = render(api, path, {**body, "progress": 0}).getchannel("A")
+    bar = render(api, path, {**body, "progress": progress})
+    alpha = bar.getchannel("A")
+    for track, fill in zip(empty.tobytes(), alpha.tobytes(), strict=True):
+        if track == 0:
+            assert fill == 0
+    bounds = ImageChops.difference(empty, alpha).getbbox()
+    assert bounds is not None
+    left, top, right, bottom = bounds
+    assert right - left == pytest.approx(max(2, bar.width * progress), abs=1)
+    assert bottom - top == pytest.approx(right - left, abs=1)
 
 
-def test_progress_fits_long_label(api: httpx.Client) -> None:
-    bar = render(
-        api,
-        "/utils/progressBar",
-        {
-            "text": "1 234 567 XP",
-            "barText": "Fortschritt " * 12,
-            "progress": 0.5,
-        },
-    )
-    labels = bar.crop((0, 0, 1132, 90)).convert("L")
-    assert max(labels.crop((32, 0, 852, 90)).tobytes()) > 180
-    assert max(labels.crop((900, 0, 1100, 90)).tobytes()) > 180
-    assert max(labels.crop((856, 0, 896, 90)).tobytes()) < 100
-    assert max(labels.crop((1104, 0, 1132, 90)).tobytes()) < 100
+def test_progress_ignores_legacy_labels(api: httpx.Client) -> None:
+    path = "/utils/progressBar"
+    body = {"progress": 0.252, "gradientColors": BATTLE_PASS_GRADIENT}
+    bar = render(api, path, body)
+    assert bar == render(api, path, {**body, "text": "25.2%"})
+    assert bar == render(api, path, {**body, "barText": "20,160 / 80,000 XP"})
 
 
 @pytest.mark.parametrize(
-    "colors", [[], ["#ff0000"], ["#ff0000", "invalid"], [None, "#ff0000"]]
+    ("colors", "start", "end"),
+    [
+        (BATTLE_ROYALE_GRADIENT, (44, 178, 255), (107, 249, 255)),
+        (BATTLE_PASS_GRADIENT, GOLD, (255, 167, 53)),
+        (["#ff0000", "#0000ff"], (255, 0, 0), (0, 0, 255)),
+    ],
+)
+def test_progress_gradient(
+    api: httpx.Client,
+    colors: list[str],
+    start: tuple[int, int, int],
+    end: tuple[int, int, int],
+) -> None:
+    bar = render(api, "/utils/progressBar", {"progress": 0.5, "gradientColors": colors})
+    assert bar.size == (1132, 18)
+    assert bar.getchannel("A").getpixel((0, 0)) == 0
+    assert bar.getchannel("A").getpixel((1131, 17)) == 0
+    assert bar.getpixel((900, 9)) == pytest.approx((134, 137, 156, 87), abs=2)
+    assert bar.getpixel((1, 9)) == pytest.approx((*start, 255), abs=3)
+    assert bar.getpixel((564, 9)) == pytest.approx((*end, 255), abs=3)
+
+
+@pytest.mark.parametrize("progress", [0, 0.5])
+def test_progress_requires_gradient(api: httpx.Client, progress: float) -> None:
+    response = api.post("/utils/progressBar", json={"progress": progress})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "colors",
+    [
+        None,
+        [],
+        ["#ff0000"],
+        ["#ff0000", "#00ff00", "#0000ff"],
+        ["#ff0000", "invalid"],
+        [None, "#ff0000"],
+    ],
 )
 def test_progress_rejects_invalid_colors(
-    api: httpx.Client, colors: list[str | None]
+    api: httpx.Client, colors: list[str | None] | None
 ) -> None:
     response = api.post(
         "/utils/progressBar",
-        json={"text": "XP", "progress": 0.5, "gradientColors": colors},
+        json={"progress": 0.5, "gradientColors": colors},
     )
     assert response.status_code == 400
 

@@ -16,23 +16,18 @@ public class UtilsImageController(SharedAssets assets, ILogger<UtilsImageControl
     }
 
     [HttpPost("progressBar")]
-    public async Task<IActionResult> GenerateProgressBar(ProgressBar progressBar)
+    public IActionResult GenerateProgressBar(ProgressBar progressBar)
     {
         if (!float.IsFinite(progressBar.Progress))
             return BadRequest("Progress must be a finite number.");
 
-        ProgressTrack? customTrack = null;
-        if (progressBar.GradientColors is { } colors)
-        {
-            if (colors.Length < 2 ||
-                !SKColor.TryParse(colors[0].AsSpan(), out var start) ||
-                !SKColor.TryParse(colors[1].AsSpan(), out var end))
-                return BadRequest("Provide two valid hexadecimal gradient colors.");
-            customTrack = new ProgressTrack(start, end);
-        }
+        if (progressBar.GradientColors is not [var first, var last] ||
+            !SKColor.TryParse(first.AsSpan(), out var start) ||
+            !SKColor.TryParse(last.AsSpan(), out var end))
+            return BadRequest("Provide exactly two valid hexadecimal gradient colors.");
 
         logger.LogInformation("Progress bar request received");
-        var data = await ProgressBarRenderer.Render(progressBar, customTrack, assets);
+        var data = ProgressBarRenderer.Render(progressBar.Progress, new ProgressTrack(start, end));
         return File(data.AsStream(true), "image/png");
     }
 

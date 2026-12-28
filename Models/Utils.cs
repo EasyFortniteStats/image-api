@@ -1,11 +1,11 @@
-﻿namespace EasyFortniteStats_ImageApi.Models;
+﻿using System.ComponentModel.DataAnnotations;
+
+namespace EasyFortniteStats_ImageApi.Models;
 
 public class ProgressBar
 {
     public float Progress { get; set; }
-    public required string Text { get; set; }
-    public string? BarText { get; set; }
-    public string[]? GradientColors { get; set; }
+    [Required, Length(2, 2)] public required string[] GradientColors { get; set; }
 }
 
 public class Drop
