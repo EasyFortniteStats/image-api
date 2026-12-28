@@ -10,6 +10,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
     private SKTypeface _medium = null!;
     private SKTypeface _bold = null!;
     private SKBitmap _vbucks = null!;
+    private SKBitmap _timer = null!;
 
     internal async Task Draw(ShopImageRequest request, ShopGrid grid, ShopRenderer.Artwork[] art,
         FileInfo? background, bool opaque, CancellationToken token)
@@ -18,6 +19,8 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         _medium = await assets.MediumFont();
         _bold = await assets.BoldFont();
         _vbucks = (await assets.GetBitmap("Assets/Images/Shop/vbucks_icon.png"))!;
+        // Static, unfilled ShopOffer mask from /Game/UI/Icons/T_UI_Timer_64x.
+        _timer = (await assets.GetBitmap("Assets/Images/Shop/timer_icon.png"))!;
 
         Background(grid, background, opaque, request.Background.IsSection);
         if (request is Models.Shop shop)
@@ -175,7 +178,14 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         {
             if (entry.Banner != null)
                 Banner(entry.Banner, x, nameY - 55, maxWidth);
-            Price(entry, x, bottom - 25, maxWidth);
+            float width = maxWidth - (entry.IsSpecial ? 28 : 0);
+            var center = bottom - 25;
+            if (entry.Timer is { } timer && !string.IsNullOrWhiteSpace(timer.Text))
+            {
+                // Reserve room for both prices even in locales with longer day units.
+                width -= DrawTimer(timer, x + width, center, width * .45f) + 10;
+            }
+            Price(entry, x, center, width);
         }
 
         if (entry.IsSpecial)
@@ -186,20 +196,45 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         }
     }
 
-    private void Price(ShopEntry entry, int x, int center, int width)
+    private float DrawTimer(ShopTimer timer, float right, float center, float maxWidth)
+    {
+        const int icon = 24, gap = 4;
+        var urgent = timer.LeavesNextReset;
+        var padding = urgent ? 7 : 0;
+        using var font = new SKFont(urgent ? _bold : _medium, 20);
+        using var paint = new SKPaint { Color = urgent ? ImageBranding.Ink : SKColors.White, IsAntialias = true };
+        var label = new ImageText(timer.Text, font, paint);
+        var textWidth = Math.Min(label.Width, maxWidth - icon - gap - padding * 2);
+        var width = icon + gap + textWidth + padding * 2;
+        var left = right - width;
+        if (urgent)
+        {
+            paint.Color = ImageBranding.Gold;
+            ImageBranding.DrawBadge(canvas, SKRect.Create(left, center - 16, width, 32), paint);
+            paint.Color = ImageBranding.Ink;
+        }
+        label.Draw(canvas, left + padding + icon + gap, center, textWidth, 21);
+        using var tint = urgent ? SKColorFilter.CreateBlendMode(ImageBranding.Ink, SKBlendMode.SrcIn) : null;
+        paint.ColorFilter = tint;
+        canvas.DrawBitmap(_timer, SKRect.Create(left + padding, center - 13, icon, icon), ImageUtils.Resize, paint);
+        return width;
+    }
+
+    private void Price(ShopEntry entry, int x, int center, float width)
     {
         using var price = new SKFont(_medium, 21);
         using var paint = White();
         var discount = entry.RegularPrice != entry.FinalPrice;
-        var textWidth = width - 28 - (entry.IsSpecial ? 28 : 0);
-        Fit(price, discount ? entry.FinalPrice + "  " + entry.RegularPrice : entry.FinalPrice, textWidth);
+        const int gap = 10;
+        var textWidth = width - 28 - (discount ? gap + 2 : 0);
+        Fit(price, discount ? entry.FinalPrice + entry.RegularPrice : entry.FinalPrice, textWidth);
         canvas.DrawBitmap(_vbucks, x, center - _vbucks.Height / 2f, ImageUtils.Resize);
         x += 28;
         var baseline = center + price.Size * .36f;
         canvas.DrawText(entry.FinalPrice, x, baseline, SKTextAlign.Left, price, paint);
         if (!discount)
             return;
-        var oldX = x + price.MeasureText(entry.FinalPrice) + 10;
+        var oldX = x + price.MeasureText(entry.FinalPrice) + gap;
         paint.Color = SKColors.White.WithAlpha(175);
         canvas.DrawText(entry.RegularPrice, oldX, baseline, SKTextAlign.Left, price, paint);
         paint.StrokeWidth = 2;

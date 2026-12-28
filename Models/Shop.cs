@@ -39,6 +39,7 @@ public sealed class ShopEntry
     public required string RegularPrice { get; init; }
     public required string FinalPrice { get; init; }
     public ShopEntryBanner? Banner { get; init; }
+    public ShopTimer? Timer { get; init; }
     public float Size { get; init; }
     public string[]? BackgroundColors { get; init; }
     public string? TextBackgroundColor { get; init; }
@@ -50,3 +51,5 @@ public sealed class ShopEntry
 }
 
 public sealed record ShopEntryBanner(string Text, [MinLength(2)] string[] Colors);
+
+public sealed record ShopTimer(string Text, bool LeavesNextReset);
