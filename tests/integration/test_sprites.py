@@ -1,0 +1,363 @@
+from base64 import b64encode
+from io import BytesIO
+from itertools import pairwise
+
+import httpx
+import pytest
+from PIL import Image, ImageChops
+from test_api import GOLD, MINT, assert_blue_gradient, assert_footer, render
+
+
+def test_sprite_collection(api: httpx.Client) -> None:
+    artwork = BytesIO()
+    Image.new("RGB", (512, 512), "lime").save(artwork, "WEBP", lossless=True)
+    entry: dict[str, object] = {
+        "name": "Entengeist",
+        "image": b64encode(artwork.getvalue()).decode(),
+        "rarity": "epic",
+        "count": 2,
+        "xp": 0,
+        "starter": True,
+    }
+    body: dict[str, object] = {
+        "playerName": "Player",
+        "userName": "Handle",
+        "seasons": [
+            {
+                "name": "Chapter 8 Season 1",
+                "points": "1,234 extraction points",
+                "items": [entry],
+            },
+            {"name": "Chapter 7 Season 3", "items": [{"name": "Missing", "count": 1}]},
+        ],
+    }
+    original = render(api, "/sprites", body, "JPEG")
+    assert_blue_gradient(original)
+    assert_footer(original)
+    pixel = original.getpixel((original.width // 2, original.height // 3))
+    assert isinstance(pixel, tuple) and pixel[1] > 220
+
+    for key, value in (
+        ("xp", None),
+        ("count", 1),
+        ("equipped", True),
+        ("image", "YmFk"),
+    ):
+        previous = entry.get(key)
+        entry[key] = value
+        edited = render(api, "/sprites", body, "JPEG")
+        assert ImageChops.difference(original, edited).getbbox()
+        entry[key] = previous if previous is not None else False
+
+    stamped: list[bytes] = []
+    for stamps in range(4):
+        entry["stamps"] = stamps
+        image = render(api, "/sprites", body, "JPEG")
+        stamped.append(image.crop((0, 226, image.width, image.height // 2)).tobytes())
+    assert len(set(stamped)) == 4
+
+
+@pytest.mark.parametrize(
+    "seasons",
+    [
+        [],
+        [None],
+        [{"name": "Season", "items": []}],
+        [{"name": "Season", "items": [None]}],
+        [{"name": "Season", "items": [{"name": "Nox", "count": 0}]}],
+        [{"name": "Season", "items": [{"name": "Nox", "count": 1, "xp": -1}]}],
+        [{"name": "Season", "items": [{"name": "Nox", "count": 1}] * 513}],
+    ],
+)
+def test_invalid_sprite_collection(api: httpx.Client, seasons: list[object]) -> None:
+    response = api.post("/sprites", json={"playerName": "Player", "seasons": seasons})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("deck", [True, False])
+@pytest.mark.parametrize("mastered", [True, False])
+def test_sprite_progress_strip(api: httpx.Client, deck: bool, mastered: bool) -> None:
+    progress = {"level": 2, "earned": 300, "required": 600}
+    item: dict[str, object] = {
+        "name": "Frozen Adventure Sprite",
+        "count": 2,
+        "mastered": mastered,
+        "xp": 700,
+        "levelProgress": progress,
+    }
+    # Four cards keep the grid at its native scale.
+    body: dict[str, object] = {
+        "deck": deck,
+        "playerName": "Player",
+        "seasons": [{"name": "Season", "items": [item] * 4}],
+    }
+    half = render(api, "/sprites", body, "JPEG")
+    color = GOLD if mastered else MINT
+    assert half.getpixel((50, 505)) == pytest.approx(color, abs=8)
+    # Status is conveyed by the color and icon, leaving room for the localized
+    # level and XP on one line. Neither should affect the art or the name.
+    body["ownedLabel"] = "Im Besitz"
+    body["masteredLabel"] = "Gemeistert"
+    previous = render(api, "/sprites", body, "JPEG")
+    assert half.crop((44, 226, 300, 538)) == previous.crop((44, 226, 300, 538))
+    body["levelLabel"] = "Stufe"
+    localized = render(api, "/sprites", body, "JPEG")
+    assert ImageChops.difference(half, localized).crop((88, 504, 166, 538)).getbbox()
+    progress.update(level=1, earned=0, required=400)
+    item["xp"] = 0
+    start = render(api, "/sprites", body, "JPEG")
+    assert ImageChops.difference(start, localized).crop((172, 504, 300, 538)).getbbox()
+    # Stay clear of JPEG blocks shared with the changed text.
+    assert start.crop((44, 226, 300, 492)) == half.crop((44, 226, 300, 492))
+    assert start.crop((44, 504, 78, 538)) == half.crop((44, 504, 78, 538))
+
+
+@pytest.mark.parametrize("deck", [True, False])
+def test_mastered_sprite_at_level_cap(api: httpx.Client, deck: bool) -> None:
+    item = {
+        "name": "Duck Sprite",
+        "count": 2,
+        "mastered": True,
+        "xp": 4000,
+        "levelProgress": {"level": 5},
+    }
+    body = {
+        "deck": deck,
+        "playerName": "Player",
+        "seasons": [{"name": "Season", "items": [item] * 4}],
+    }
+    capped = render(api, "/sprites", body, "JPEG")
+    assert capped.getpixel((50, 505)) == pytest.approx(GOLD, abs=8)
+    # The level label and localized total XP remain visible at the cap.
+    localized = render(
+        api, "/sprites", {**body, "levelLabel": "Stufe", "locale": "de"}, "JPEG"
+    )
+    change = ImageChops.difference(capped, localized)
+    assert change.crop((88, 504, 166, 538)).getbbox()
+    assert change.crop((172, 504, 300, 538)).getbbox()
+
+
+@pytest.mark.parametrize("deck", [True, False])
+def test_sprite_ownership_strips(api: httpx.Client, deck: bool) -> None:
+    card = {"name": "Stitchup", "count": 1, "xp": 0}
+    items = [card, {**card, "mastered": True}, {**card, "mastered": False}, card]
+    body = {
+        "deck": deck,
+        "playerName": "Player",
+        "seasons": [{"name": "Season", "items": items}],
+    }
+    image = render(api, "/sprites", body, "JPEG")
+    # Unknown mastery stays owned. Only confirmed mastery gets a gold strip.
+    for i, color in enumerate((MINT, GOLD, MINT, MINT)):
+        for x in (7, 249):
+            assert image.getpixel((44 + 270 * i + x, 520)) == pytest.approx(
+                color, abs=8
+            )
+    localized = render(
+        api,
+        "/sprites",
+        {**body, "ownedLabel": "Im Besitz", "masteredLabel": "Vollständig gemeistert"},
+        "JPEG",
+    )
+    diff = ImageChops.difference(image, localized)
+    assert diff.crop((44, 504, 300, 538)).getbbox()
+    assert diff.crop((314, 504, 570, 538)).getbbox()
+    # The long label anchors the icon to the left inset. The crown has three
+    # distinct tips and a solid base, even at the native card size.
+    crown = localized.getchannel("R").crop((321, 510, 359, 531))
+    for y, sections in ((8, 3), (15, 1)):
+        row = crown.crop((0, y, crown.width, y + 1)).tobytes()
+        ink = [value < 120 for value in row]
+        assert sum(dark and not prev for prev, dark in pairwise(ink)) == sections
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"count": 0},
+        {"mastered": None},
+        {"xp": None},
+        {"xp": 5},
+        {"levelProgress": {"level": 2}},
+        {"levelProgress": {"level": 2, "earned": 0}},
+        {"levelProgress": {"level": 2, "required": 600}},
+        {"levelProgress": {"level": 5}},
+        {"mastered": True, "levelProgress": {"level": 5, "earned": 0, "required": 100}},
+        {"mastered": True, "levelProgress": {"level": 6}},
+        {"levelProgress": {"level": 5, "earned": 1, "required": 100}},
+        {"levelProgress": {"level": 1, "earned": 100, "required": 100}},
+        {"levelProgress": {"level": 1, "earned": 0, "required": 0}},
+    ],
+)
+def test_invalid_sprite_progress(
+    api: httpx.Client, overrides: dict[str, object]
+) -> None:
+    card = {
+        "name": "Dirk",
+        "count": 1,
+        "mastered": False,
+        "xp": 100,
+        "levelProgress": {"level": 1, "earned": 100, "required": 400},
+        **overrides,
+    }
+    body = {
+        "deck": True,
+        "playerName": "Player",
+        "seasons": [{"name": "Season", "items": [card]}],
+    }
+    assert api.post("/sprites", json=body).status_code == 400
+
+
+def test_season_deck(api: httpx.Client) -> None:
+    # Keep catalog order even when the last Sprite has higher XP or is equipped.
+    items: list[dict[str, object]] = [
+        {"name": name, "rarity": "rare"} for name in ("Zee", "Nox", "Fin", "Chiri")
+    ]
+    body: dict[str, object] = {
+        "deck": True,
+        "seasons": [{"name": "Chapter 8 Season 1", "items": items}],
+    }
+    public = render(api, "/sprites", body, "JPEG")
+    assert_blue_gradient(public)
+    assert_footer(public)
+    body["playerName"] = "Player"
+    empty = render(api, "/sprites", body, "JPEG")
+    assert empty.height > public.height
+    items[-1].update(count=3, xp=100, equipped=True)
+    body["ownedLabel"] = "Im Besitz"
+    owned = render(api, "/sprites", body, "JPEG")
+    difference = ImageChops.difference(empty, owned)
+    assert difference.crop((0, 0, owned.width, 140)).getbbox()
+    assert not difference.crop((0, 200, 820, owned.height)).getbbox()
+    assert difference.crop((860, 225, owned.width, 540)).getbbox()
+    body["ownedLabel"] = "Owned"
+    localized = render(api, "/sprites", body, "JPEG")
+    assert ImageChops.difference(owned, localized).getbbox()
+    del body["playerName"]
+    assert api.post("/sprites", json=body).status_code == 400
+    items[-1]["count"] = 0
+    assert api.post("/sprites", json=body).status_code == 400
+    items[-1] = {"name": "Chiri"}
+    body["seasons"] = [{"name": "Season", "items": items}] * 2
+    assert api.post("/sprites", json=body).status_code == 400
+
+
+def test_deck_backgrounds_and_missing_label(api: httpx.Client) -> None:
+    items: list[dict[str, object]] = [
+        {"name": "Fin", "rarity": "mythic"},
+        {"name": "Nox", "rarity": "legendary"},
+        {"name": "Stitchup", "rarity": "rare"},
+        {"name": "Chiri", "rarity": "epic"},
+    ]
+    body: dict[str, object] = {
+        "deck": True,
+        "seasons": [{"name": "Season", "items": items}],
+    }
+
+    def deck() -> Image.Image:
+        return render(api, "/sprites", body, "JPEG")
+
+    public = deck()
+    # Sample the gold and orange backdrops above the centered artwork.
+    mythic = public.getpixel((68, 170))
+    legendary = public.getpixel((338, 170))
+    assert isinstance(mythic, tuple) and isinstance(legendary, tuple)
+    assert mythic[0] > mythic[1] > 170 and mythic[2] < 100
+    assert mythic[1] > legendary[1] + 45
+    body["missingLabel"] = "Fehlt"
+    items[0]["rarityLabel"] = "Legacy label"
+    assert deck().tobytes() == public.tobytes()
+
+    body["playerName"] = "Player"
+    items[2].update(count=1, mastered=True)
+    items[3].update(count=2, mastered=False)
+    localized = deck()
+    # The two unowned cards share a subdued backdrop and a full slate strip.
+    # Sample outside the name and lock so the check works across locales.
+    for left in (44, 314):
+        backdrop = localized.getpixel((left + 24, 252))
+        assert isinstance(backdrop, tuple)
+        assert backdrop[2] > backdrop[0] and max(backdrop) < 150
+        for offset in (8, 248):
+            assert localized.getpixel((left + offset, 518)) == pytest.approx(
+                (44, 64, 99), abs=8
+            )
+    del body["missingLabel"]
+    difference = ImageChops.difference(localized, deck())
+    # Missing labels change under the first two names only.
+    assert difference.crop((44, 490, 300, 538)).getbbox()
+    assert difference.crop((314, 490, 570, 538)).getbbox()
+    assert not difference.crop((584, 226, localized.width, 538)).getbbox()
+
+
+def test_deck_counters_count_unique_variants(api: httpx.Client) -> None:
+    card: dict[str, object] = {
+        "name": "Stitchup",
+        "count": 1,
+        "xp": 0,
+        "mastered": False,
+    }
+    body: dict[str, object] = {
+        "deck": True,
+        "playerName": "Player",
+        "seasons": [{"name": "Season", "items": [card, {"name": "Nox"}]}],
+    }
+
+    def deck() -> Image.Image:
+        return render(api, "/sprites", body, "JPEG")
+
+    found = deck()
+    header = (0, 0, found.width, 140)
+    card["count"] = 4
+    assert deck().crop(header).tobytes() == found.crop(header).tobytes()
+    card["mastered"] = True
+    mastered = deck()
+    change = ImageChops.difference(mastered, found)
+    assert change.crop(header).getbbox()
+    assert change.crop((0, 225, found.width, found.height)).getbbox()
+    card["mastered"] = None
+    unknown = deck().crop(header).tobytes()
+    assert unknown not in (
+        found.crop(header).tobytes(),
+        mastered.crop(header).tobytes(),
+    )
+    card.clear()
+    card.update(name="Stitchup", mastered=True)
+    assert api.post("/sprites", json=body).status_code == 400
+
+
+@pytest.mark.parametrize("mastered", [True, False])
+def test_filtered_deck_keeps_season_counters(api: httpx.Client, mastered: bool) -> None:
+    items: list[dict[str, object]] = [
+        {"name": "Stitchup", "count": 2, "mastered": mastered},
+        {"name": "Snowbud"},
+    ]
+    body: dict[str, object] = {
+        "playerName": "Player",
+        "deck": True,
+        "seasons": [{"name": "Season", "items": items}],
+    }
+    original = render(api, "/sprites", body, "JPEG")
+    header = (0, 0, original.width, 140)
+    # One and two cards share the same canvas size and background gradient.
+    totals = {
+        "total": 2,
+        "found": 1,
+        "mastered": int(mastered),
+        "unmastered": int(not mastered),
+    }
+    for card in items:
+        body["seasons"] = [{"name": "Season", "items": [card]}]
+        body["deckTotals"] = totals
+        filtered = render(api, "/sprites", body, "JPEG")
+        assert filtered.crop(header).tobytes() == original.crop(header).tobytes()
+        assert (
+            filtered.crop((0, 226, original.width, 460)).tobytes()
+            != original.crop((0, 226, original.width, 460)).tobytes()
+        )
+    # A missing card cannot belong to a fully owned season.
+    body["deckTotals"] = {"total": 2, "found": 2, "mastered": 1, "unmastered": 1}
+    assert api.post("/sprites", json=body).status_code == 400
+    body["deckTotals"] = totals
+    del body["playerName"]
+    assert api.post("/sprites", json=body).status_code == 400

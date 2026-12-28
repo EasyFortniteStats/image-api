@@ -68,17 +68,20 @@ internal readonly struct ImageText
         var split = starts[middle];
         for (var i = 0; i <= starts.Length / 4; i++)
         {
-            if (char.IsWhiteSpace(_value[starts[middle - i]]))
+            if (CanBreak(_value, starts[middle - i]))
             {
                 split = starts[middle - i];
                 break;
             }
-            if (char.IsWhiteSpace(_value[starts[middle + i]]))
+            if (CanBreak(_value, starts[middle + i]))
             {
                 split = starts[middle + i];
                 break;
             }
         }
         return (new ImageText(_value[..split], _font, _paint), new ImageText(_value[split..], _font, _paint));
+
+        static bool CanBreak(string title, int index) =>
+            char.IsWhiteSpace(title[index]) || (index > 0 && title[index - 1] == '-');
     }
 }
