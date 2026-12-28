@@ -539,6 +539,45 @@ def test_shop_reuses_artwork_across_locales_and_isolates_creator_code(
     assert requests == ["/item.png"]
 
 
+@pytest.mark.parametrize(
+    ("route", "left", "top"), [("/shop", 80, 288), ("/shop/layout", 40, 124)]
+)
+def test_shop_timers_are_localized_overlays_hidden_on_owned_offers(
+    api: httpx.Client, artwork: tuple[str, list[str]], route: str, left: int, top: int
+) -> None:
+    origin, requests = artwork
+    entry = shop_entry(origin + "/timer.png")
+    entry["isSpecial"] = True
+    body = {
+        "id": "daily",
+        "name": "Daily",
+        "title": "Shop",
+        "date": "Today",
+        "sections": [{"id": "daily", "entries": [entry]}],
+    }
+    owned = {**body, "ownedOfferIds": ["offer"]}
+    plain = render(api, route, body)
+    personal = render(api, route, owned)
+    entry["timer"] = {"text": "3\u202fj", "leavesNextReset": False}
+    later = render(api, route, body)
+    changes = ImageChops.difference(plain, later).getbbox(alpha_only=False)
+    assert changes is not None
+    x1, y1, x2, y2 = changes
+    # Keep the header, discounted price and rightmost plus sign intact.
+    assert left + 120 <= x1 < x2 <= left + 214
+    assert top + 314 <= y1 < y2 < top + 354
+    entry["timer"] = {"text": "3 days", "leavesNextReset": False}
+    assert render(api, route, body) != later
+    entry["timer"] = {"text": "1 Tg.", "leavesNextReset": True}
+    urgent = render(api, route, body)
+    pixel = urgent.getpixel((left + 202, top + 323))
+    assert isinstance(pixel, tuple) and pixel[:3] == GOLD
+    assert render(api, route, owned) == personal
+    del entry["timer"]
+    assert render(api, route, body) == plain
+    assert requests == ["/timer.png"]
+
+
 def test_section_background_is_layout_only_and_respects_custom_uploads(
     api: httpx.Client, artwork: tuple[str, list[str]]
 ) -> None:
