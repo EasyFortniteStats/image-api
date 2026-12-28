@@ -26,6 +26,8 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
     private readonly SKRoundRect _clip = new(SKRect.Create(CardWidth, CardHeight), CardRadius);
     private readonly SKFont _title = new(display, 28);
     private SKBitmap? _masteryCrown;
+    private SKBitmap? _dust;
+    private SKBitmap? _question;
 
     public async Task Draw(Sprites request, CancellationToken token)
     {
@@ -34,9 +36,14 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         catch (CultureNotFoundException) { locale = CultureInfo.InvariantCulture; }
         if (request.Seasons.Any(s => s.Items.Any(i => i.Mastered == true)))
             _masteryCrown = await assets.GetBitmap("Assets/Images/Sprites/T_UI_SpriteExtraction_Crown_Icon.png");
+        if (request.Seasons.Any(s => s.Items.Any(i => i.NeedsSummon)))
+            _dust = await assets.GetBitmap("Assets/Images/Sprites/T_UI_SpriteExtraction_SpriteDust_Color_128.png");
+        if (request.Seasons.Any(s => s.Items.Any(i => i.Unrevealed)))
+            _question = await assets.GetBitmap("Assets/Images/Sprites/T_UI_IconLibrary_questionmark_128.png");
         DrawBackground(canvas, grid.Width, grid.Height);
         await DrawHeader(request);
         await DrawFooter(canvas, assets, grid.Width, grid.Height);
+        if (request.Calendar) await DrawTimeline(locale);
         var options = new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = token };
         foreach (var row in grid.Rows)
         {
@@ -91,9 +98,11 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         var w = grid.Width;
         var center = grid.Header * .54f;
         var size = Math.Min(grid.Header * .49f, w * .046f);
-        await DrawIdentity(canvas, assets, request.PlayerName ?? request.Seasons[0].Name, request.UserName,
+        var identity = request.PlayerName ?? (request.Calendar ? request.Title ?? "Sprite calendar" : request.Seasons[0].Name);
+        await DrawIdentity(canvas, assets, identity, request.UserName,
             Margin, center, w * .48f - Margin, size);
-        var legend = request.Seasons.Any(s => s.Items.Any(i => (i.Stamps.GetValueOrDefault() & 3) != 0));
+        var stamps = request.Seasons.Any(s => s.Items.Any(i => (i.Stamps.GetValueOrDefault() & 3) != 0));
+        var legend = stamps || _dust != null;
         if (legend) center -= size * .29f;
         using var font = new SKFont(display, size * .85f);
         var box = size * 1.18f;
@@ -113,6 +122,7 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
             left = Counter(left, center, box, Gold, grid.Count.ToString());
         _paint.Color = SKColors.White;
         var heading = request.Title ?? (request.Deck ? "Sprite deck" : "Sprite collection");
+        if (request.Calendar && request.PlayerName == null) heading = request.AvailableLabel;
         var title = new ImageText(heading.ToUpperInvariant(), font, _paint);
         var length = Math.Min(title.Width, left - w * .5f);
         title.Draw(canvas, left - length, center, length, size);
@@ -120,12 +130,23 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         using var fontSmall = new SKFont(medium, size * .34f);
         var x = Math.Max(w * .5f, left - Math.Max(length, size * 7));
         var y = center + size * .88f;
-        var scale = size * .012f;
-        Stamp(1, x, y, scale);
-        var first = Text(request.FirstEdition, fontSmall, Ice, x + size * .68f, y, size * 3.8f);
-        x += first + size * 1.16f;
-        Stamp(2, x, y, scale);
-        Text(request.VictoryRoyale, fontSmall, Ice, x + size * .68f, y, end - x - size * .68f);
+        var gap = size * .68f;
+        if (stamps)
+        {
+            var limit = (end - x) / (_dust == null ? 2 : 3) - gap * 1.5f;
+            void Entry(int flag, string label)
+            {
+                Stamp(flag, x, y, size * .012f);
+                x += Text(label, fontSmall, Ice, x + gap, y, limit) + gap * 1.5f;
+            }
+            Entry(1, request.FirstEdition);
+            Entry(2, request.VictoryRoyale);
+        }
+        if (_dust != null)
+        {
+            canvas.DrawBitmap(_dust, SKRect.Create(x, y - gap / 2, gap, gap), ImageUtils.Resize);
+            Text(request.SummonLabel, fontSmall, Ice, x + gap, y, end - x - gap);
+        }
     }
 
     private float Counter(float right, float center, float height, SKColor color, string count, string? label = null)
@@ -148,6 +169,54 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         }
         Text(count, font, Ink, left + width * .06f, center, width * .88f, true);
         return left - height * .26f;
+    }
+
+    private async Task DrawTimeline(CultureInfo locale)
+    {
+        var dateIcon = await assets.GetBitmap("Assets/Images/Sprites/T_UI_SpriteCalendar_DateIcon.png");
+        var timer = await assets.GetBitmap("Assets/Images/Shop/timer_icon.png");
+        using var dateFont = new SKFont(display, 38);
+        using var dayFont = new SKFont(display, 68);
+        using var label = new SKFont(display, 45);
+        using var small = new SKFont(medium, 30);
+        const int shaft = 126;
+        var previous = 0f;
+        foreach (var day in grid.Rows.GroupBy(r => r.Season.Date))
+        {
+            var top = day.First().Top - Gap;
+            var bottom = day.Last().Bottom + Gap;
+            var center = (top + bottom) / 2f;
+            _paint.Color = Ink.WithAlpha(90);
+            canvas.DrawRoundRect(238, top, grid.Width - Margin - 238, bottom - top, 24, 24, _paint);
+            if (day.Key is { } date)
+            {
+                if (previous > 0)
+                {
+                    _paint.Color = Ice.WithAlpha(130);
+                    canvas.DrawRect(shaft - 2, previous + 125, 4, center - previous - 250, _paint);
+                }
+                previous = center;
+                Text(date.ToString("MMM yyyy", locale).ToUpper(locale), dateFont, SKColors.White, 22, center - 92, 208, true);
+                if (dateIcon != null) canvas.DrawBitmap(dateIcon, SKRect.Create(shaft - 65, center - 65, 130, 130), ImageUtils.Resize);
+                Text(date.Day.ToString(locale), dayFont, dateIcon == null ? SKColors.White : Ink, 66, center + 12, 120, true);
+                Text(date.ToString("dddd", locale).ToUpper(locale), small, Ice, 19, center + 97, 214, true);
+            }
+            foreach (var row in day)
+            {
+                var y = (row.Top + row.Bottom) / 2f;
+                var color = row.Season.Upcoming ? Mint : new SKColor(255, 171, 126);
+                _paint.Color = color.WithAlpha(24);
+                canvas.DrawRoundRect(248, row.Top - 5, grid.Width - Margin - 258, row.Bottom - row.Top + 10, 18, 18, _paint);
+                _paint.Color = color;
+                canvas.DrawRoundRect(252, row.Top + 12, 8, row.Bottom - row.Top - 24, 4, 4, _paint);
+                Text(row.Season.Name.ToUpper(locale), label, color, 278, y - 25, 248, true);
+                if (row.Season.Points is { Length: > 0 } time)
+                {
+                    if (timer != null) canvas.DrawBitmap(timer, SKRect.Create(294, y + 11, 40, 40), ImageUtils.Resize);
+                    Text(time, small, SKColors.White, 340, y + 32, 182);
+                }
+            }
+        }
     }
 
     private void DrawSection(Row row)
@@ -173,9 +242,22 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
     private void DrawCard(Sprites request, SpriteCard item, SKBitmap? icon, SKBitmap? background,
         SKColor accent, CultureInfo locale)
     {
-        var owned = item.Count > 0;
-        var missing = !owned && request.PlayerName != null;
-        if (owned)
+        var missing = !item.Unrevealed && !(item.GroupFound > 0 || item.Found) && request.PlayerName != null;
+        if (item.Unrevealed)
+        {
+            icon = _question;
+            background = null;
+            accent = Mint;
+        }
+        if (item.GroupFound is > 0)
+        {
+            var complete = item.GroupMastered == item.Additional + 1;
+            var count = complete ? item.GroupMastered : item.GroupFound;
+            var label = complete ? request.MasteredLabel : request.FoundLabel;
+            OwnershipFrame.DrawAndClip(canvas, CardWidth, CardHeight, display,
+                $"{count}/{item.Additional + 1} {label}", complete, _masteryCrown);
+        }
+        else if (item.Found)
         {
             var mastered = item.Mastered == true;
             var label = item.LevelProgress is { } level
@@ -195,11 +277,16 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         _paint.Color = Ink;
         canvas.DrawRect(0, 0, CardWidth, CardHeight, item.Rarity == "mythic" ? _mythic : _paint);
         if (background != null) canvas.DrawBitmap(background, 0, 0, SKSamplingOptions.Default);
+        if (item.Unrevealed)
+        {
+            _paint.Color = new SKColor(72, 107, 181);
+            canvas.DrawRect(0, 0, CardWidth, CardHeight, _paint);
+        }
         if (missing) canvas.DrawRect(0, 0, CardWidth, CardHeight, _missingTint);
 
         _paint.Color = SKColors.White;
         var (first, last) = new ImageText(item.Name, _title, _paint).WrapTitle(236);
-        var nameY = request.PlayerName == null ? 268 : CardHeight - OwnershipFrame.StripHeight - 25;
+        var nameY = request.PlayerName == null || item.Unrevealed ? 268 : CardHeight - OwnershipFrame.StripHeight - 25;
         var extra = (first == null ? 0 : 25) + Math.Max(0, 253 - nameY);
         if (icon == null)
         {
@@ -208,9 +295,9 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         }
         else
         {
-            var size = (item.Starter || item.Equipped ? 190 : 222) - extra;
+            var size = item.Unrevealed ? 148 : (item.Starter || item.Equipped ? 190 : 222) - extra;
             if (missing) _paint.Color = SKColors.White.WithAlpha(215);
-            canvas.DrawBitmap(icon, SKRect.Create((CardWidth - size) / 2f, 1, size, size), ImageUtils.Resize,
+            canvas.DrawBitmap(icon, SKRect.Create((CardWidth - size) / 2f, item.Unrevealed ? 32 : 1, size, size), ImageUtils.Resize,
                 missing ? _paint : null);
         }
 
@@ -227,7 +314,12 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         if (missing)
             OwnershipFrame.DrawMissing(canvas, CardWidth, CardHeight, display, request.MissingLabel);
 
-        if (owned) Tag($"x{item.Count}", 10, 10, Ink, SKColors.White);
+        if (item.NeedsSummon && _dust != null)
+        {
+            _paint.Color = Ink.WithAlpha(190);
+            canvas.DrawCircle(30, 30, 20, _paint);
+            canvas.DrawBitmap(_dust, SKRect.Create(13, 13, 34, 34), ImageUtils.Resize);
+        }
         if (item.Starter || item.Equipped)
         {
             var status = (item.Starter, item.Equipped) switch
@@ -238,6 +330,8 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
             };
             Tag(status.ToUpperInvariant(), 10, 181 - extra, Gold, Ink);
         }
+        if (item.Additional > 0)
+            Tag($"+{item.Additional}", 178, 181 - extra, Ice, Ink);
         var stamps = item.Stamps ?? 0;
         if ((stamps & 1) != 0) Stamp(1, 202, 31, 1);
         if ((stamps & 2) != 0) Stamp(2, 202, (stamps & 1) == 0 ? 31 : 78, 1);

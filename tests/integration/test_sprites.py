@@ -18,6 +18,7 @@ def test_sprite_collection(api: httpx.Client) -> None:
         "count": 2,
         "xp": 0,
         "starter": True,
+        "inRotation": True,
     }
     body: dict[str, object] = {
         "playerName": "Player",
@@ -208,6 +209,82 @@ def test_invalid_sprite_progress(
     assert api.post("/sprites", json=body).status_code == 400
 
 
+def test_calendar_departures_and_combined_totals(api: httpx.Client) -> None:
+    first: dict[str, object] = {"name": "Water", "inRotation": True}
+    last: dict[str, object] = {"name": "Earth", "inRotation": True}
+    later: dict[str, object] = {"name": "Leaves tomorrow", "items": [last]}
+    body: dict[str, object] = {
+        "deck": True,
+        "calendar": True,
+        "seasons": [{"name": "Leaves today", "items": [first]}, later],
+    }
+    public = render(api, "/sprites", body, "JPEG")
+    later["name"] = "Leaves next week"
+    assert ImageChops.difference(
+        public, render(api, "/sprites", body, "JPEG")
+    ).getbbox()
+    last.update(count=1, mastered=False)
+    body.update(
+        playerName="Player",
+        deckTotals={"total": 2, "found": 1, "mastered": 0, "unmastered": 1},
+    )
+    render(api, "/sprites", body, "JPEG")
+    assert api.post("/sprites", json={**body, "calendar": False}).status_code == 400
+    invalid = {"total": 2, "found": 0, "mastered": 0, "unmastered": 0}
+    assert api.post("/sprites", json={**body, "deckTotals": invalid}).status_code == 400
+    later.update(upcoming=True, name="Expected next week")
+    assert api.post("/sprites", json=body).status_code == 400
+    last["inRotation"] = False
+    render(api, "/sprites", body, "JPEG")
+    first["inRotation"] = False
+    assert api.post("/sprites", json=body).status_code == 400
+
+
+def test_calendar_unknowns_share_the_day_and_exclude_progress(
+    api: httpx.Client,
+) -> None:
+    mystery: dict[str, object] = {
+        "name": "New Sprite",
+        "unrevealed": True,
+        "additional": 2,
+    }
+    family: dict[str, object] = {
+        "name": "Water",
+        "inRotation": True,
+        "additional": 6,
+        "groupFound": 1,
+        "groupMastered": 0,
+    }
+    leaves: dict[str, object] = {
+        "name": "Leaving",
+        "date": "2027-01-08",
+        "items": [family],
+    }
+    body: dict[str, object] = {
+        "deck": True,
+        "calendar": True,
+        "playerName": "Player",
+        "deckTotals": {"total": 7, "found": 1, "mastered": 0, "unmastered": 1},
+        "seasons": [
+            {
+                "name": "Expected",
+                "date": "2027-01-08",
+                "items": [mystery],
+                "upcoming": True,
+            },
+            leaves,
+        ],
+    }
+    same_day = render(api, "/sprites", body, "JPEG")
+    leaves["date"] = "2027-01-09"
+    assert render(api, "/sprites", body, "JPEG").height > same_day.height
+    mystery["count"] = 1
+    assert api.post("/sprites", json=body).status_code == 400
+    mystery["count"] = 0
+    family["groupFound"] = 8
+    assert api.post("/sprites", json=body).status_code == 400
+
+
 def test_season_deck(api: httpx.Client) -> None:
     # Keep catalog order even when the last Sprite has higher XP or is equipped.
     items: list[dict[str, object]] = [
@@ -223,7 +300,7 @@ def test_season_deck(api: httpx.Client) -> None:
     body["playerName"] = "Player"
     empty = render(api, "/sprites", body, "JPEG")
     assert empty.height > public.height
-    items[-1].update(count=3, xp=100, equipped=True)
+    items[-1].update(count=2, xp=100, equipped=True)
     body["ownedLabel"] = "Im Besitz"
     owned = render(api, "/sprites", body, "JPEG")
     difference = ImageChops.difference(empty, owned)
@@ -306,10 +383,34 @@ def test_deck_counters_count_unique_variants(api: httpx.Client) -> None:
     def deck() -> Image.Image:
         return render(api, "/sprites", body, "JPEG")
 
+    archived = deck()
+    card["inRotation"] = False
+    assert deck() == archived
+    card["inRotation"] = True
     found = deck()
     header = (0, 0, found.width, 140)
-    card["count"] = 4
-    assert deck().crop(header).tobytes() == found.crop(header).tobytes()
+    body["summonLabel"] = "Beschwören"
+    translated = deck()
+    assert ImageChops.difference(translated, found).crop(header).getbbox()
+    assert translated.crop((0, 226, found.width, found.height)) == found.crop(
+        (0, 226, found.width, found.height)
+    )
+    card["count"] = 255
+    assert api.post("/sprites", json=body).status_code == 400
+    card["count"] = 2
+    available = deck()
+    assert available == archived
+    # Only the small dust icon changes on the cards.
+    diff = ImageChops.difference(available, found)
+    assert diff.crop((182, 226, 280, 320)).getbbox()
+    assert not diff.crop((280, 226, found.width, found.height)).getbbox()
+    assert not diff.crop((0, 320, found.width, found.height)).getbbox()
+    card["equipped"] = True
+    equipped = deck()
+    card["count"] = 1
+    assert deck() == equipped
+    card["equipped"] = False
+    del body["summonLabel"]
     card["mastered"] = True
     mastered = deck()
     change = ImageChops.difference(mastered, found)
