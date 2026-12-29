@@ -353,6 +353,28 @@ def test_season_deck(api: httpx.Client) -> None:
     assert api.post("/sprites", json=body).status_code == 400
 
 
+def test_personal_deck_across_seasons(api: httpx.Client) -> None:
+    current = {"name": "Infinite", "items": [{"name": "Nox", "count": 2, "mastered": True}]}
+    old = {"name": "Runners", "items": [{"name": "Water"}]}
+    body: dict[str, object] = {
+        "deck": True,
+        "playerName": "Player",
+        "seasons": [current, old],
+        "deckTotals": {"total": 2, "found": 1, "mastered": 1, "unmastered": 0},
+    }
+    full = render(api, "/sprites", body, "JPEG")
+    body["missingLabel"] = "Fehlt"
+    translated = render(api, "/sprites", body, "JPEG")
+    diff = ImageChops.difference(full, translated).getbbox()
+    assert diff and diff[1] > full.height // 2
+    body["seasons"] = [old]
+    missing = render(api, "/sprites", body, "JPEG")
+    assert missing.height < full.height
+    del body["deckTotals"]
+    recalculated = render(api, "/sprites", body, "JPEG")
+    assert ImageChops.difference(missing, recalculated).crop((0, 0, missing.width, 140)).getbbox()
+
+
 def test_deck_backgrounds_and_missing_label(api: httpx.Client) -> None:
     items: list[dict[str, object]] = [
         {"name": "Fin", "rarity": "mythic"},

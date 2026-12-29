@@ -18,15 +18,17 @@ public sealed class SpritesImageController(AsyncKeyedLocker<string> locks, Share
         if (anonymous) request.UserName = null;
         if (request.Calendar && !request.Deck)
             return BadRequest("Calendar groups require deck mode.");
-        if (!request.Calendar && (request.Deck ? request.Seasons.Length != 1 : anonymous || request.Seasons.Length > 8))
-            return BadRequest("Provide one season for a deck or a player for a collection.");
+        if (!request.Calendar && anonymous && (!request.Deck || request.Seasons.Length != 1))
+            return BadRequest("A public deck must contain one season.");
+        if (!request.Deck && request.Seasons.Length > 8)
+            return BadRequest("Provide up to eight seasons for an inventory.");
         if (request.Seasons.Any(s => s is null || string.IsNullOrWhiteSpace(s.Name) ||
                 s.Items.Any(i => i is null || string.IsNullOrWhiteSpace(i.Name))) ||
             request.Seasons.Sum(s => s.Items.Length) > 512)
             return BadRequest("Provide up to 512 Sprite variants grouped by season.");
         if (request.Seasons.Any(s => request.Calendar
                 ? s.Items.Any(i => i.InRotation == s.Upcoming)
-                : s.Upcoming))
+                : s.Upcoming || s.Date != null))
             return BadRequest("Calendar groups must separate active and upcoming Sprites.");
         foreach (var card in request.Seasons.SelectMany(s => s.Items))
         {
