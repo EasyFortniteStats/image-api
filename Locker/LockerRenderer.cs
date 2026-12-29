@@ -14,8 +14,8 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
     private static readonly SKSamplingOptions Linear = new(SKFilterMode.Linear);
     private readonly SKPaint _symbol = new() { IsAntialias = true };
     private readonly SKFont _title = new(display, grid.WideCards ? 36 : 27);
-    private readonly SKFont _description = new(body, grid.WideCards ? 17 : 16);
-    private readonly SKFont _source = new(body, grid.WideCards ? 22 : 16);
+    private readonly SKFont _description = new(body, grid.WideCards ? 17 : grid.PortraitLabelSize);
+    private readonly SKFont _source = new(body, grid.WideCards ? 22 : grid.PortraitLabelSize);
 
     public static async Task Draw(SKBitmap bitmap, LockerGrid grid, Locker locker, SharedAssets assets,
         LockerArtwork artwork, CancellationToken token)
@@ -26,6 +26,12 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
             await assets.DisplayFont(), await assets.MediumFont());
         await renderer.DrawFrame(locker, assets);
 
+        await renderer.DrawCards(locker, assets, artwork, 0, grid.Count, token);
+    }
+
+    private async Task DrawCards(Locker locker, SharedAssets assets, LockerArtwork artwork,
+        int first, int end, CancellationToken token, bool sample = false)
+    {
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 8, 16),
@@ -33,18 +39,99 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         };
         // Workers only own one decoded icon each. The shared canvas is serial,
         // and placement depends on the input index, never the download order.
-        await Parallel.ForAsync(0, grid.Count, options, async (index, ct) =>
+        await Parallel.ForAsync(first, end, options, async (index, ct) =>
         {
-            var item = locker.Items[index];
+            // Spread the quality sample across the inventory, including different item categories.
+            var itemIndex = sample ? (int)((index + .5) * grid.Count / grid.Columns) : index;
+            var item = locker.Items[itemIndex];
             using var icon = await artwork.Load(item, ct);
             var background = await assets.GetBitmap($"Assets/Images/Locker/RarityBackgrounds/{item.Rarity}.png");
             var source = assets.GetLockerIcon(item.SourceType);
             ct.ThrowIfCancellationRequested();
-            lock (renderer)
+            lock (canvas)
             {
-                renderer.DrawCard(index, item, icon, background, source);
+                DrawCard(index, item, icon, background, source);
             }
         });
+    }
+
+    public static async Task<SKData?> DrawExport(Stream output, bool preview, LockerGrid grid, Locker locker,
+        SharedAssets assets, LockerArtwork artwork, CancellationToken token)
+    {
+        var info = grid.ImageInfo();
+        var scaleX = (float)info.Width / grid.Width;
+        var scaleY = (float)info.Height / grid.Height;
+        var cardHeight = (int)Math.Ceiling(grid.Card.Height * scaleY);
+        const int rows = LockerJpegWriter.StripHeight;
+        // A card can extend below the strip. Keep the overflow instead of decoding it again.
+        using var buffer = new SKBitmap(info.WithSize(info.Width, rows + cardHeight));
+        using var canvas = new SKCanvas(buffer);
+        using var renderer = new LockerRenderer(canvas, grid,
+            await assets.DisplayFont(), await assets.MediumFont());
+        var quality = 100;
+        if (LockerEncoder.NeedsExportSample(info))
+        {
+            canvas.Save();
+            canvas.Scale(scaleX, scaleY);
+            canvas.Translate(0, -grid.Header);
+            ImageBranding.DrawBackground(canvas, grid.Width, grid.Height);
+            await renderer.DrawCards(locker, assets, artwork, 0, grid.Columns, token, sample: true);
+            canvas.Restore();
+            using var sample = Subset(buffer, cardHeight);
+            quality = LockerEncoder.ExportQuality(sample, grid, token);
+        }
+
+        var divisor = LockerEncoder.PreviewDivisor(info);
+        using var reduced = preview ? new SKBitmap(info.WithSize(info.Width / divisor, info.Height / divisor)) : null;
+        using var thumbnail = reduced == null ? null : new SKCanvas(reduced);
+        var jpeg = new LockerJpegWriter(output, info, quality);
+        var first = 0;
+        for (var top = 0; top < info.Height; top += rows)
+        {
+            token.ThrowIfCancellationRequested();
+            var end = first;
+            while (end < grid.Count && grid.Position(end).Y * scaleY < top + rows)
+                end = Math.Min(grid.Count, end + grid.Columns);
+
+            canvas.ResetMatrix();
+            canvas.Translate(0, -top);
+            canvas.Scale(scaleX, scaleY);
+
+            // The previous strip already painted the first cardHeight scanlines.
+            canvas.Save();
+            if (top != 0)
+                canvas.ClipRect(SKRect.Create(0, (top + cardHeight) / scaleY, grid.Width, rows / scaleY));
+            var clip = canvas.LocalClipBounds;
+            if (clip.Top < grid.Header || clip.Bottom >= grid.Height - grid.Footer)
+                await renderer.DrawFrame(locker, assets);
+            else
+                ImageBranding.DrawBackground(canvas, grid.Width, grid.Height);
+            canvas.Restore();
+
+            await renderer.DrawCards(locker, assets, artwork, first, end, token);
+            first = end;
+
+            using var strip = Subset(buffer, Math.Min(rows, info.Height - top));
+            jpeg.Write(strip, top);
+            thumbnail?.DrawBitmap(strip, SKRect.Create(0, top / divisor, info.Width / divisor, strip.Height / divisor),
+                ImageUtils.Resize);
+            if (top + rows < info.Height)
+            {
+                buffer.GetPixelSpan()[(rows * buffer.RowBytes)..].CopyTo(buffer.GetPixelSpan());
+                buffer.NotifyPixelsChanged();
+            }
+        }
+        await output.FlushAsync(token);
+        output.Position = 0;
+        return reduced == null ? null : LockerEncoder.Preview(reduced, info, token);
+    }
+
+    private static SKBitmap Subset(SKBitmap buffer, int height)
+    {
+        var strip = new SKBitmap();
+        if (buffer.ExtractSubset(strip, SKRectI.Create(buffer.Width, height))) return strip;
+        strip.Dispose();
+        throw new InvalidOperationException("Could not read locker rows.");
     }
 
     private async Task DrawFrame(Locker locker, SharedAssets assets)
@@ -103,23 +190,29 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         else
         {
             canvas.Skew(0, -.04f);
-            Rect(0, 228 - extra, 256, 100 + extra, accent);
-            Rect(0, 234 - extra, 256, 100 + extra, Ink);
+            // The card clip trims both skewed rectangles at the bottom.
+            Rect(0, 228 - extra, 256, grid.Card.Height, accent);
+            Rect(0, 234 - extra, 256, grid.Card.Height, Ink);
         }
         canvas.Restore();
 
-        var y = wide ? (hasSource ? 87 : 115) : (hasSource ? 250 : 258);
+        var (y, descriptionOffset, barHeight) = (wide, grid.FullResolution) switch
+        {
+            (true, _) => (hasSource ? 87 : 115, 34, 0),
+            (false, true) => (hasSource ? 250 : 265, 28, 32),
+            _ => (hasSource ? 250 : 258, 23, 22)
+        };
         var line = first == null ? _title.Size : wide ? 31 : 22;
         first?.Draw(canvas, left, y - line - 2, width, line, !wide);
         last.Draw(canvas, left, y, width, line, !wide);
         _text.Color = accent;
         new ImageText(item.Description, _description, _text)
-            .Draw(canvas, left, y + (wide ? 34 : 23), width, _description.Size, !wide);
+            .Draw(canvas, left, y + descriptionOffset, width, _description.Size, !wide);
         if (hasSource)
         {
             if (wide) Rect(262, 145, 202, 1, Ice.WithAlpha(70));
-            else Rect(0, 286, 256, 22, SKColors.White.WithAlpha(18));
-            DrawSource(item.Source, source, left, wide ? 175 : 297, width);
+            else Rect(0, grid.Card.Height - barHeight, 256, barHeight, SKColors.White.WithAlpha(18));
+            DrawSource(item.Source, source, left, wide ? 175 : grid.Card.Height - barHeight / 2f, width);
         }
         canvas.Restore();
     }

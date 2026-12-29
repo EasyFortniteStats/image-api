@@ -24,9 +24,8 @@ public sealed class ShopRenderer(IHttpClientFactory clients, AsyncKeyedLocker<st
     internal async Task<byte[]> Render(ShopImageRequest request, ShopGrid grid, SKEncodedImageFormat format,
         bool refresh, CancellationToken token)
     {
-        // A full shop needs a large output canvas. Small sections can still render alongside it.
         using var slot = (long)grid.Width * grid.Height > 16_000_000
-            ? await locks.LockAsync("shop:large", token)
+            ? await locks.LockAsync(RenderSlots.Large, token)
             : null;
         var art = new Artwork[grid.Cards.Count];
         using var client = clients.CreateClient();
