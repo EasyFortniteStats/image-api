@@ -375,6 +375,45 @@ def test_personal_deck_across_seasons(api: httpx.Client) -> None:
     assert ImageChops.difference(missing, recalculated).crop((0, 0, missing.width, 140)).getbbox()
 
 
+def test_deck_keeps_each_family_on_one_line(api: httpx.Client) -> None:
+    items = [
+        {
+            "name": f"{style} {name}",
+            "familyName": name,
+            "dexNumber": dex,
+            "variantLabel": style,
+        }
+        for dex, name in enumerate(("Nox", "Specks", "Stitchup", "Dirk"), 70)
+        for style in ("Base", "Frozen", "Infinite")
+    ]
+    body = {"deck": True, "seasons": [{"name": "Infinite", "items": items}]}
+
+    def deck() -> Image.Image:
+        return render(api, "/sprites", body, "JPEG")
+
+    original = deck()
+    assert_footer(original)
+    # First and last card in a family occupy one line, including after a wrap.
+    for start in range(0, len(items), 3):
+        bounds: list[tuple[int, int, int, int]] = []
+        for card in (items[start], items[start + 2]):
+            label = card["variantLabel"]
+            card["variantLabel"] = "Translated"
+            diff = ImageChops.difference(original, deck()).getbbox()
+            assert diff
+            bounds.append(diff)
+            card["variantLabel"] = label
+        assert bounds[0][2] < bounds[1][0]
+        assert abs(bounds[0][1] - bounds[1][1]) <= 16
+    # A singleton filter falls back to the full localized card name.
+    items[:] = items[2:3]
+    single = deck()
+    items[0]["variantLabel"] = "Translated"
+    assert deck() == single
+    items[0]["name"] = "Translated Nox"
+    assert deck() != single
+
+
 def test_deck_backgrounds_and_missing_label(api: httpx.Client) -> None:
     items: list[dict[str, object]] = [
         {"name": "Fin", "rarity": "mythic"},

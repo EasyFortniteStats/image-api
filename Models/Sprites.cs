@@ -66,6 +66,9 @@ public enum SpriteState { Missing = 0, Discovered = 1, InStash = 2 }
 public sealed class SpriteCard
 {
     [MaxLength(256)] public required string Name { get; set; }
+    [Range(1, int.MaxValue)] public int? DexNumber { get; set; }
+    [MaxLength(256)] public string? FamilyName { get; set; }
+    [MaxLength(256)] public string? VariantLabel { get; set; }
     [MaxLength(32)] public string? Rarity { get; set; }
     [MaxLength(256_000)] public byte[]? Image { get; set; }
     // Keep the inventory wire name for existing clients.

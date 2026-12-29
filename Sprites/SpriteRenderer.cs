@@ -48,6 +48,7 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         foreach (var row in grid.Rows)
         {
             if (grid.Section > 0) DrawSection(row);
+            if (row.Families != null) DrawFamilies(row.Season.Items, row.Families, locale);
             // A deck keeps its dex order as the player collects more variants.
             var items = request.Deck ? row.Season.Items : row.Season.Items
                 .OrderByDescending(item => item.Equipped)
@@ -67,7 +68,8 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
                     canvas.Save();
                     canvas.Translate(row.Position(i));
                     canvas.Scale(row.Scale);
-                    DrawCard(request, item, icon, background, accent, locale);
+                    var name = row.Families != null ? item.VariantLabel ?? item.Name : item.Name;
+                    DrawCard(request, item, name, icon, background, accent, locale);
                     canvas.Restore();
                 }
             });
@@ -259,7 +261,37 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         canvas.DrawRect(start, y - 1, end - start, 2, _paint);
     }
 
-    private void DrawCard(Sprites request, SpriteCard item, SKBitmap? icon, SKBitmap? background,
+    private void DrawFamilies(SpriteCard[] items, SpriteFamilies families, CultureInfo locale)
+    {
+        using var title = new SKFont(display, 40);
+        using var compact = new SKFont(display, 31);
+        using var number = new SKFont(medium, 30);
+        foreach (var panel in families.Panels)
+        {
+            var item = items[panel.Start];
+            var point = families.Positions[panel.Start];
+            var y = point.Y - SpriteFamilies.Caption;
+            _paint.Color = Ink.WithAlpha(175);
+            canvas.DrawRoundRect(point.X - Gap, y, panel.Width, SpriteFamilies.Caption + CardHeight + Gap, 27, 27, _paint);
+            var center = y + SpriteFamilies.Caption / 2f;
+            var x = point.X + 8;
+            var end = point.X + panel.Width - 2 * Gap - 8;
+            var name = (item.FamilyName ?? item.Name).ToUpper(locale);
+            if (panel.Count == 1)
+            {
+                _paint.Color = SKColors.White;
+                var (first, last) = new ImageText(name, compact, _paint).WrapTitle(end - x);
+                first?.Draw(canvas, x, center - 13, end - x, 24, true);
+                last.Draw(canvas, x, first == null ? center : center + 13, end - x, 24, true);
+                continue;
+            }
+            if (item.DexNumber is { } dex)
+                x += Text($"#{dex:000}", number, Ice, x, center, 92) + 18;
+            Text(name, title, SKColors.White, x, center, end - x);
+        }
+    }
+
+    private void DrawCard(Sprites request, SpriteCard item, string name, SKBitmap? icon, SKBitmap? background,
         SKColor accent, CultureInfo locale)
     {
         var missing = !item.Unrevealed && !(item.GroupFound > 0 || item.Found) && request.PlayerName != null;
@@ -305,7 +337,7 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         if (missing) canvas.DrawRect(0, 0, CardWidth, CardHeight, _missingTint);
 
         _paint.Color = SKColors.White;
-        var (first, last) = new ImageText(item.Name, _title, _paint).WrapTitle(236);
+        var (first, last) = new ImageText(name, _title, _paint).WrapTitle(236);
         var nameY = request.PlayerName == null || item.Unrevealed ? 268 : CardHeight - OwnershipFrame.StripHeight - 25;
         var extra = (first == null ? 0 : 25) + Math.Max(0, 253 - nameY);
         if (icon == null)

@@ -16,12 +16,14 @@ internal sealed class SpriteGrid
     public readonly int Section;
     public readonly List<Row> Rows = [];
 
-    internal sealed record Row(SpriteSeason Season, int Top, int Columns, float Scale, int Left, bool Timeline = false)
+    internal sealed record Row(SpriteSeason Season, int Top, int Columns, float Scale, int Left,
+        bool Timeline = false, SpriteFamilies? Families = null)
     {
         public int Bottom => Top + CardRowsHeight(Season, Columns);
 
         public SKPoint Position(int index)
         {
+            if (Families != null) return Families.Positions[index];
             var row = index / Columns;
             var occupied = Math.Min(Columns, Season.Items.Length - row * Columns);
             return new SKPoint(
@@ -66,10 +68,15 @@ internal sealed class SpriteGrid
         return result;
     }
 
-    public SpriteGrid(SpriteSeason[] seasons, bool hideSections, bool calendar)
+    internal static int HeaderHeight(int width) => Math.Clamp(width / 13, 144, 280);
+    internal static int SectionHeight(int width, bool hide) => hide ? 0 : Math.Clamp(width / 25, 82, 144);
+
+    public SpriteGrid(Sprites request)
     {
+        var seasons = request.Seasons;
+        var hideSections = request.PlayerName == null;
         Count = seasons.Sum(s => s.Items.Sum(i => i.Unrevealed ? 0 : 1 + i.Additional));
-        if (calendar)
+        if (request.Calendar)
         {
             var days = seasons.GroupBy(group => group.Date).Select(day => day.ToArray()).ToArray();
             var (across, split) = FitCalendar(days);
@@ -90,14 +97,33 @@ internal sealed class SpriteGrid
             Height = Rows.Max(row => row.Bottom) + 2 * Gap + ImageBranding.FooterHeight(Width);
             return;
         }
+        if (request.Deck && seasons.Any(s => s.Items.Any(i => i.DexNumber != null)))
+        {
+            var sections = seasons.Select(s => new SpriteFamilies(s.Items)).ToArray();
+            if (sections.Any(s => s.Panels.Any(p => p.Count > 1)))
+            {
+                Width = SpriteFamilies.FitWidth(sections, hideSections);
+                Header = HeaderHeight(Width);
+                Section = SectionHeight(Width, hideSections);
+                var top = Header;
+                for (var i = 0; i < seasons.Length; i++)
+                {
+                    top += Section;
+                    Rows.Add(new Row(seasons[i], top, 1, 1, Margin, Families: sections[i]));
+                    top = sections[i].Layout(Width, top);
+                }
+                Height = top + ImageBranding.FooterHeight(Width);
+                return;
+            }
+        }
         // Keep small seasons on one line. Balance larger collections for Discord's gallery.
         var max = seasons.Max(s => s.Items.Length);
         var minimum = seasons.Length == 1 ? 1 : Math.Min(max, 10);
         var columns = Math.Clamp((int)Math.Ceiling(Math.Sqrt(Count * 1.9)), minimum, max);
         columns = Math.Max(4, columns);
         Width = columns * (CardWidth + Gap) - Gap + 2 * Margin;
-        Header = Math.Clamp(Width / 13, 144, 280);
-        Section = hideSections ? 0 : Math.Clamp(Width / 25, 82, 144);
+        Header = HeaderHeight(Width);
+        Section = SectionHeight(Width, hideSections);
         var y = Header;
         foreach (var season in seasons)
         {

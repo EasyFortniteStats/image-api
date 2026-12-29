@@ -56,7 +56,7 @@ public sealed class SpritesImageController(AsyncKeyedLocker<string> locks, Share
 
         // Bound peak raster memory independently of the locker and shop queues.
         using var slot = await locks.LockAsync("sprites", token);
-        var grid = new SpriteGrid(request.Seasons, anonymous, request.Calendar);
+        var grid = new SpriteGrid(request);
         using var bitmap = new SKBitmap(grid.ImageInfo());
         using var canvas = new SKCanvas(bitmap);
         canvas.Scale((float)bitmap.Width / grid.Width, (float)bitmap.Height / grid.Height);
