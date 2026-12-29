@@ -142,7 +142,7 @@ jobs:
       contents: write
     steps:
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v3.1.0
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ needs.release-info.outputs.channel }} ${{ needs.release-info.outputs.version }}
