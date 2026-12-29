@@ -212,11 +212,11 @@ def test_invalid_sprite_progress(
 def test_calendar_departures_and_combined_totals(api: httpx.Client) -> None:
     first: dict[str, object] = {"name": "Water", "inRotation": True}
     last: dict[str, object] = {"name": "Earth", "inRotation": True}
-    later: dict[str, object] = {"name": "Leaves tomorrow", "items": [last]}
+    later: dict[str, object] = {"name": "Leaves tomorrow", "date": "2027-01-09", "items": [last]}
     body: dict[str, object] = {
         "deck": True,
         "calendar": True,
-        "seasons": [{"name": "Leaves today", "items": [first]}, later],
+        "seasons": [{"name": "Leaves today", "date": "2027-01-08", "items": [first]}, later],
     }
     public = render(api, "/sprites", body, "JPEG")
     later["name"] = "Leaves next week"
@@ -238,6 +238,36 @@ def test_calendar_departures_and_combined_totals(api: httpx.Client) -> None:
     render(api, "/sprites", body, "JPEG")
     first["inRotation"] = False
     assert api.post("/sprites", json=body).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        # Full calendar, available only, and expanded variants from the same rotation.
+        [(3, 3, 4), (7,), (1,), (2,), (5,), (1,), (2,), (10, 14)],
+        [(3, 4), (10, 14)],
+        [(3, 17, 23), (43,), (1,), (2,), (17,), (1,), (2,), (21, 22)],
+    ],
+)
+def test_calendar_gallery_fit(api: httpx.Client, sizes: list[tuple[int, ...]]) -> None:
+    groups: list[dict[str, object]] = []
+    for day, counts in enumerate(sizes, 1):
+        for index, count in enumerate(counts):
+            upcoming = day < len(sizes) and (len(counts) == 1 or len(counts) == 3 and index == 0)
+            groups.append(
+                {
+                    "date": f"2027-01-{day:02}",
+                    "name": "Expected" if upcoming else "Leaving",
+                    "upcoming": upcoming,
+                    "points": "09:00 UTC",
+                    "items": [{"name": "Nox", "inRotation": not upcoming}] * count,
+                }
+            )
+    body = {"calendar": True, "deck": True, "seasons": groups}
+    image = render(api, "/sprites", body, "JPEG")
+    assert 1.4 <= image.width / image.height <= 1.7
+    assert image.width * image.height <= 18_000_000
+    assert_footer(image)
 
 
 def test_calendar_unknowns_share_the_day_and_exclude_progress(
@@ -276,6 +306,10 @@ def test_calendar_unknowns_share_the_day_and_exclude_progress(
         ],
     }
     same_day = render(api, "/sprites", body, "JPEG")
+    # Sample the two status stripes beside the shared date.
+    top = same_day.width // 12 + 100
+    assert same_day.getpixel((252, top)) == pytest.approx(MINT, abs=10)
+    assert same_day.getpixel((252, top + 340)) == pytest.approx((255, 133, 125), abs=10)
     leaves["date"] = "2027-01-09"
     assert render(api, "/sprites", body, "JPEG").height > same_day.height
     mystery["count"] = 1

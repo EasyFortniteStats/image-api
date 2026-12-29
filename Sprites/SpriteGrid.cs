@@ -18,7 +18,7 @@ internal sealed class SpriteGrid
 
     internal sealed record Row(SpriteSeason Season, int Top, int Columns, float Scale, int Left, bool Timeline = false)
     {
-        public int Bottom => Top + ((Season.Items.Length + Columns - 1) / Columns) * (CardHeight + Gap) - Gap;
+        public int Bottom => Top + CardRowsHeight(Season, Columns);
 
         public SKPoint Position(int index)
         {
@@ -31,25 +31,63 @@ internal sealed class SpriteGrid
     }
 
     public const int TimelineLeft = 548;
+    private const int DayGap = 30;
+
+    private static int CardRowsHeight(SpriteSeason group, int columns) =>
+        ((group.Items.Length + columns - 1) / columns) * (CardHeight + Gap) - Gap;
+
+    private static int PanelWidth(int columns) => TimelineLeft + columns * (CardWidth + Gap) + Margin;
+
+    private static (int Columns, int Split) FitCalendar(SpriteSeason[][] days)
+    {
+        // As in the locker, maximize the card scale inside a Discord gallery slot.
+        // Read down the left timeline first. Never split a date between timelines.
+        var best = float.MaxValue;
+        var result = (Columns: 1, Split: days.Length);
+        var largest = days.Max(day => day.Max(group => group.Items.Length));
+        for (var columns = 1; columns <= largest; columns++)
+        {
+            var panel = PanelWidth(columns);
+            if (panel >= best) break;
+            var heights = days.Select(day => day.Sum(group => CardRowsHeight(group, columns) + 2 * Gap) + DayGap).ToArray();
+            var total = heights.Sum();
+            var left = 0;
+            for (var i = 1; i <= days.Length; i++)
+            {
+                left += heights[i - 1];
+                var width = i == days.Length ? panel : 2 * panel;
+                var height = width / 12 + Gap + Math.Max(left, total - left) - DayGap + ImageBranding.FooterHeight(width);
+                var fit = Math.Max(width, height * 1.55f);
+                if (fit >= best) continue;
+                best = fit;
+                result = (columns, i);
+            }
+        }
+        return result;
+    }
 
     public SpriteGrid(SpriteSeason[] seasons, bool hideSections, bool calendar)
     {
         Count = seasons.Sum(s => s.Items.Sum(i => i.Unrevealed ? 0 : 1 + i.Additional));
         if (calendar)
         {
-            var largest = seasons.Max(s => s.Items.Length);
-            var across = Math.Clamp(largest, 4, largest > 16 ? 12 : 7);
-            Width = TimelineLeft + across * (CardWidth + Gap) + Margin;
+            var days = seasons.GroupBy(group => group.Date).Select(day => day.ToArray()).ToArray();
+            var (across, split) = FitCalendar(days);
+            var panel = PanelWidth(across);
+            Width = split == days.Length ? panel : 2 * panel;
             Header = Width / 12;
             var top = Header + Gap;
-            foreach (var group in seasons)
+            for (var i = 0; i < days.Length; i++)
             {
-                if (Rows.Count > 0 && Rows[^1].Season.Date != group.Date) top += 30;
-                var row = new Row(group, top, across, 1, TimelineLeft, true);
-                Rows.Add(row);
-                top = row.Bottom + 2 * Gap;
+                if (i == split) top = Header + Gap;
+                else if (i > 0) top += DayGap;
+                foreach (var group in days[i])
+                {
+                    Rows.Add(new Row(group, top, across, 1, TimelineLeft + (i < split ? 0 : panel), true));
+                    top = Rows[^1].Bottom + 2 * Gap;
+                }
             }
-            Height = top + ImageBranding.FooterHeight(Width);
+            Height = Rows.Max(row => row.Bottom) + 2 * Gap + ImageBranding.FooterHeight(Width);
             return;
         }
         // Keep small seasons on one line. Balance larger collections for Discord's gallery.

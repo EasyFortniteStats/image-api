@@ -177,17 +177,31 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
         var timer = await assets.GetBitmap("Assets/Images/Shop/timer_icon.png");
         using var dateFont = new SKFont(display, 38);
         using var dayFont = new SKFont(display, 68);
-        using var label = new SKFont(display, 45);
-        using var small = new SKFont(medium, 30);
+        using var label = new SKFont(display, 48);
+        using var small = new SKFont(medium, 33);
         const int shaft = 126;
+        var right = TimelineLeft + grid.Rows[0].Columns * (CardWidth + Gap);
+        using var upcoming = SKShader.CreateLinearGradient(new(TimelineLeft, 0), new(right, 0),
+            [new SKColor(5, 102, 110), new SKColor(15, 58, 103)], SKShaderTileMode.Clamp);
+        using var leaving = SKShader.CreateLinearGradient(new(TimelineLeft, 0), new(right, 0),
+            [new SKColor(135, 44, 75), new SKColor(47, 42, 102)], SKShaderTileMode.Clamp);
         var previous = 0f;
+        var offset = 0;
         foreach (var day in grid.Rows.GroupBy(r => r.Season.Date))
         {
-            var top = day.First().Top - Gap;
+            var first = day.First();
+            if (first.Left != TimelineLeft + offset)
+            {
+                offset = first.Left - TimelineLeft;
+                previous = 0;
+            }
+            canvas.Save();
+            canvas.Translate(offset, 0);
+            var top = first.Top - Gap;
             var bottom = day.Last().Bottom + Gap;
             var center = (top + bottom) / 2f;
-            _paint.Color = Ink.WithAlpha(90);
-            canvas.DrawRoundRect(238, top, grid.Width - Margin - 238, bottom - top, 24, 24, _paint);
+            _paint.Color = Ink.WithAlpha(180);
+            canvas.DrawRoundRect(238, top, right - 238, bottom - top, 24, 24, _paint);
             if (day.Key is { } date)
             {
                 if (previous > 0)
@@ -204,18 +218,24 @@ internal sealed class SpriteRenderer(SKCanvas canvas, SpriteGrid grid, SharedAss
             foreach (var row in day)
             {
                 var y = (row.Top + row.Bottom) / 2f;
-                var color = row.Season.Upcoming ? Mint : new SKColor(255, 171, 126);
-                _paint.Color = color.WithAlpha(24);
-                canvas.DrawRoundRect(248, row.Top - 5, grid.Width - Margin - 258, row.Bottom - row.Top + 10, 18, 18, _paint);
+                var color = row.Season.Upcoming ? Mint : new SKColor(255, 133, 125);
+                _paint.Color = SKColors.White;
+                _paint.Shader = row.Season.Upcoming ? upcoming : leaving;
+                canvas.DrawRoundRect(246, row.Top - 6, right - 254, row.Bottom - row.Top + 12, 18, 18, _paint);
+                _paint.Shader = null;
                 _paint.Color = color;
-                canvas.DrawRoundRect(252, row.Top + 12, 8, row.Bottom - row.Top - 24, 4, 4, _paint);
-                Text(row.Season.Name.ToUpper(locale), label, color, 278, y - 25, 248, true);
-                if (row.Season.Points is { Length: > 0 } time)
+                canvas.DrawRoundRect(246, row.Top + 6, 12, row.Bottom - row.Top - 12, 6, 6, _paint);
+                var time = row.Season.Points;
+                var centerY = string.IsNullOrEmpty(time) ? y : y - 29;
+                DrawBadge(canvas, SKRect.Create(269, centerY - 38, 265, 76), _paint);
+                Text(row.Season.Name.ToUpper(locale), label, Ink, 279, centerY, 245, true);
+                if (!string.IsNullOrEmpty(time))
                 {
-                    if (timer != null) canvas.DrawBitmap(timer, SKRect.Create(294, y + 11, 40, 40), ImageUtils.Resize);
-                    Text(time, small, SKColors.White, 340, y + 32, 182);
+                    if (timer != null) canvas.DrawBitmap(timer, SKRect.Create(285, y + 24, 42, 42), ImageUtils.Resize);
+                    Text(time, small, SKColors.White, 335, y + 45, 196);
                 }
             }
+            canvas.Restore();
         }
     }
 
