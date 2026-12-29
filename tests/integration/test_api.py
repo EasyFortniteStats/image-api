@@ -351,6 +351,29 @@ def test_competitive_stats_without_teams(
     assert_footer(image)
 
 
+def test_past_competitive_season_uses_playtime_and_level(
+    api: httpx.Client, stats: dict[str, object]
+) -> None:
+    stats.update(
+        timeWindow="season",
+        seasonLabel="Ch. 4 Season 3",
+        isPastSeason=True,
+        competitive={},
+    )
+
+    def competitive(**fields: object) -> Image.Image:
+        return render(api, "/stats?type=Competitive", {**stats, **fields})
+
+    image = competitive()
+    assert image == competitive(competitive={"earnings": "$100", "powerRanking": "42"})
+    assert image != competitive(isPastSeason=False)
+    assert image != competitive(playtime={"days": "0", "hours": "0", "minutes": "5"})
+    del stats["battlePassLevel"]
+    missing_level = competitive()
+    assert image != missing_level
+    assert missing_level != competitive(battlePassLevel=0)
+
+
 def test_competitive_pr_rows_are_independent(
     api: httpx.Client, stats: dict[str, object]
 ) -> None:

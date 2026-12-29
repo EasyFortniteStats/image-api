@@ -12,11 +12,12 @@ public class Stats
     public string[]? InputTypes { get; set; }
     public string TimeWindow { get; set; } = "lifetime";
     public string? SeasonLabel { get; set; }
+    public bool IsPastSeason { get; set; }
     public bool IsVerified { get; set; }
     public string? UserName { get; set; }
     public string? BackgroundImagePath { get; set; }
     public required Playtime Playtime { get; set; }
-    public float BattlePassLevel { get; set; }
+    public float? BattlePassLevel { get; set; }
     public CompetitiveStats? Competitive { get; set; }
     public required StatsEntry Overall { get; set; }
     public required StatsEntry Solo { get; set; }
