@@ -397,6 +397,26 @@ ITEM = {
 }
 
 
+@pytest.mark.parametrize("count", [1, 6])
+def test_locker_markers_are_distinct_and_local_to_the_card(
+    api: httpx.Client, locker: dict[str, object], count: int
+) -> None:
+    def sample(marker: str | None) -> Image.Image:
+        locker["items"] = [{**ITEM, "marker": marker}] + [ITEM] * (count - 1)
+        return render(api, "/locker", locker, "JPEG")
+
+    plain = sample(None)
+    assert sample("unknown") == plain
+    renders = [sample(marker) for marker in ("exclusive", "unique", "og")]
+    assert len({image.tobytes() for image in renders}) == 3
+    for marked in renders:
+        bounds = ImageChops.difference(plain, marked).getbbox()
+        assert bounds is not None
+        x1, y1, x2, y2 = bounds
+        assert 0 < x1 < x2 < 260 and 80 < y1 < y2 < 300
+    assert sample(None) == plain
+
+
 def test_locker_preserves_item_order_across_rows(
     api: httpx.Client, locker: dict[str, object]
 ) -> None:

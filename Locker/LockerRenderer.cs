@@ -47,10 +47,13 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
             using var icon = await artwork.Load(item, ct);
             var background = await assets.GetBitmap($"Assets/Images/Locker/RarityBackgrounds/{item.Rarity}.png");
             var source = assets.GetLockerIcon(item.SourceType);
+            var marker = item.Marker is "og" or "exclusive" or "unique"
+                ? await assets.GetBitmap($"Assets/Images/Locker/Markers/{item.Marker}.png")
+                : null;
             ct.ThrowIfCancellationRequested();
             lock (canvas)
             {
-                DrawCard(index, item, icon, background, source);
+                DrawCard(index, item, icon, background, source, marker);
             }
         });
     }
@@ -162,7 +165,8 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         await DrawFooter(canvas, assets, w, h);
     }
 
-    private void DrawCard(int index, LockerItem item, SKBitmap? icon, SKBitmap? background, SKBitmap? source)
+    private void DrawCard(int index, LockerItem item, SKBitmap? icon, SKBitmap? background, SKBitmap? source,
+        SKBitmap? marker)
     {
         var accent = SKColor.TryParse(item.RarityColor, out var color) ? color : Ice;
         canvas.Save();
@@ -179,6 +183,9 @@ internal sealed class LockerRenderer(SKCanvas canvas, LockerGrid grid, SKTypefac
         var (first, last) = new ImageText(item.Name, _title, _text).WrapTitle(width);
         var extra = first != null && !wide ? 23 : 0;
         DrawArtwork(icon, extra);
+        // Keep account-specific markers out of the shared artwork cache.
+        if (marker != null)
+            canvas.DrawBitmap(marker, SKRect.Create(10, 10, 40f * marker.Width / marker.Height, 40), Linear);
 
         canvas.Save();
         if (wide)
