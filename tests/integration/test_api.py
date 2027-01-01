@@ -12,6 +12,7 @@ from PIL import Image, ImageChops, ImageOps, JpegImagePlugin
 GOLD = (255, 230, 76)
 BATTLE_ROYALE_GRADIENT = ["#2CB2FF", "#6BF9FF"]
 BATTLE_PASS_GRADIENT = ["#FFE64C", "#FFA735"]
+MINT = (115, 255, 207)
 
 
 def render(
@@ -759,6 +760,40 @@ def test_shop_timers_are_localized_overlays_hidden_on_owned_offers(
     del entry["timer"]
     assert render(api, route, body) == plain
     assert requests == ["/timer.png"]
+
+
+@pytest.mark.parametrize(
+    ("route", "left", "top"), [("/shop", 80, 288), ("/shop/layout", 40, 124)]
+)
+def test_shop_owned_strip_on_stacked_offers(
+    api: httpx.Client, artwork: tuple[str, list[str]], route: str, left: int, top: int
+) -> None:
+    origin, requests = artwork
+    entry = {**shop_entry(origin + "/owned.png"), "size": 0.5, "isSpecial": True}
+    row = {"id": "row", "entries": [entry, {**entry, "id": "other"}]}
+    body = {
+        "id": "daily",
+        "name": "Daily",
+        "title": "Shop",
+        "date": "Today",
+        "sections": [row],
+    }
+    public = render(api, route, body)
+    personal = {**body, "ownedOfferIds": ["offer"]}
+    owned = render(api, route, personal)
+    # The upper tile has a mint strip from edge to edge. Its neighbor uses
+    # the very same cached artwork but keeps its price.
+    for x in (8, 248):
+        assert owned.getpixel((left + x, top + 154)) == (*MINT, 255)
+    lower = (left, top + 188, left + 256, top + 360)
+    assert public.crop(lower) == owned.crop(lower)
+    translated = render(api, route, {**personal, "ownedLabel": "Déjà en possession"})
+    strip = (left, top + 132, left + 214, top + 172)
+    plus = (left + 214, top + 132, left + 252, top + 172)
+    assert translated.crop(strip) != owned.crop(strip)
+    assert translated.crop(plus) == owned.crop(plus)
+    assert render(api, route, body) == public
+    assert requests == ["/owned.png"]
 
 
 def test_section_background_is_layout_only_and_respects_custom_uploads(

@@ -13,7 +13,7 @@ This api isn't intended to be used in any other Discord related projects. Also c
 
 ## Image branding
 
-Stats, shop and locker images share a vertical blue gradient, rounded cards,
+Stats, shop, locker and Sprite images share a vertical blue gradient, rounded cards,
 gold accents (`#FFE64C`) and a centered footer with the bot logo and `EasyFnStats.com`.
 Stats and shop requests can supply a custom background in place of the gradient.
 PNG frames have transparent corners. Shop and locker JPEGs keep the gradient to the edges.
@@ -52,6 +52,86 @@ or `jpeg-turbo` via Homebrew on macOS. If the Homebrew library is outside
 the dynamic loader's search path, set
 `DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix jpeg-turbo)/lib:/usr/local/lib:/usr/lib"`
 when launching the API.
+
+## Ownership markers
+
+Personalized shop and Sprite cards use a mint frame and a check mark for owned
+items. Mastered Sprites use a gold frame and a crown.
+Both `POST /shop` and `POST /shop/layout` accept `ownedOfferIds` and an
+optional translated `ownedLabel`. The strip replaces prices, promotions and
+timers only for matching offers. Shared artwork stays free of personal data.
+
+## Sprite decks and collections
+
+`POST /sprites` renders a JPEG under 10 MB with up to 512 cards.
+
+For the timeline, set `deck` and `calendar` to true. Send up to 32 chronological
+groups in `seasons`. Groups with the same ISO `date` share a day on the timeline.
+Use `name` for the event label and `points` for the UTC time. Departures have
+`inRotation: true`. Arrivals use `upcoming: true` and `inRotation: false`.
+A grouped card has an `additional` count and can carry `groupFound` and
+`groupMastered` for the visible family. Use `deckTotals` for all known variants
+before applying ownership filters. Unrevealed cards are excluded from totals.
+
+The calendar uses the shop's timer asset, Fortnite's `T_UI_SpriteCalendar_DateIcon`
+and the `T_UI_IconLibrary_questionmark_128` texture referenced by
+`MI_UI_SpriteCalendar_Card` for `unrevealed: true`.
+
+For a collection, pass `playerName`, optional `userName` and one to eight
+nonempty `seasons`. Only include found variants. The numeric `count` field
+represents collection state. Use 1 for discovered (Summon) and 2 for in the
+stash (Available). Set `inRotation` on each card only when the variant is
+currently active. The Sprite Dust bottle appears for discovered, unequipped
+variants with `inRotation: true`. Missing or false hides the marker.
+Both states count as found, independently of mastery and rotation.
+Each season has a `name`, optional formatted `points` label and `items`.
+The bot sends the localized name, rarity and base64 WebP bytes from its
+stored catalog. The renderer makes no external requests. Missing artwork
+gets a placeholder, and an absent XP value remains distinct from zero.
+
+```json
+{
+  "playerName": "Player",
+  "seasons": [{
+    "name": "Chapter 8 Season 1",
+    "points": "1,200 extraction points",
+    "items": [{
+      "name": "Nox", "rarity": "legendary", "image": null,
+      "count": 1, "mastered": true, "xp": 0, "stamps": 3, "starter": true, "equipped": false
+    }]
+  }]
+}
+```
+
+For a deck, set `deck` to `true` and pass one complete season in dex order.
+Omit player details and progress for public decks. With a `playerName`, each
+`count` of 1 or 2 adds one found variant, and `mastered: true` adds one
+mastered variant. A missing mastery flag on an owned card produces a
+lower bound or a dash. Omit `count` or send zero for unowned variants.
+
+For an owned card with known `mastered` and `xp`, set `levelProgress` to show
+the current level and XP together in the status strip. For example, at 750 XP
+the bot sends `{"level":2,"earned":350,"required":600}`. Mastery persists
+after an XP reset. A mastered card can show level 1 with 0/400 XP and a crown.
+At the cap, send `{"level":5}` with `mastered: true`. The strip shows the
+total `xp` without a next-level target. Omit `levelProgress` when progress is
+unknown. This works in decks and collections.
+
+For filtered personalized decks, send only the matching cards and include
+the full season's `deckTotals`, for example
+`{"total":42,"found":7,"mastered":1,"unmastered":6}`. The two mastery
+counts cover owned variants with known progress. The difference between
+`found` and their sum represents unknown mastery. The bot handles empty
+results in Discord without requesting an image.
+
+Set `locale` to format XP totals. The stamp flags are 1 for First Edition and 2 for Victory Royale.
+The optional top-level labels `title`, `foundLabel`, `masteredLabel`, `ownedLabel`,
+`summonLabel`, `missingLabel`, `levelLabel`, `starter`, `equipped`, `firstEdition` and `victoryRoyale` default to English.
+The card's `rarity` sets its background and accent. Personalized decks mute
+the backgrounds of unowned Sprites and show a padlock on a slate Missing strip.
+Public decks keep the full artwork and show names only. The mastery crown is
+the bundled `T_UI_SpriteExtraction_Crown_Icon` texture referenced by
+`/SpriteExtractionCoreUI/Art/Materials/MI_UI_SpriteExtraction_MasteredCrown_Icon`.
 
 ## Classic stats images
 

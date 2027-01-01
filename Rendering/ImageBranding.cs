@@ -7,6 +7,7 @@ internal static class ImageBranding
     private const string Domain = "EasyFnStats.com";
     public static readonly SKColor Ink = new(8, 24, 64);
     public static readonly SKColor Gold = new(255, 230, 76);
+    public static readonly SKColor Mint = new(115, 255, 207);
     public const int CardRadius = 18;
 
     public static void ClipFrame(SKCanvas canvas, SKRect bounds)

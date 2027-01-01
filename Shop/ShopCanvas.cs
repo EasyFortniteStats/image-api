@@ -5,7 +5,6 @@ namespace EasyFortniteStats_ImageApi;
 
 internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
 {
-    private static readonly SKColor Mint = new(115, 255, 207);
     private SKTypeface _display = null!;
     private SKTypeface _medium = null!;
     private SKTypeface _bold = null!;
@@ -31,6 +30,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         foreach (var label in grid.Labels)
             Heading(label.Text, label.X, label.Y + 18, 40, label.Width);
 
+        var ownedLabel = string.IsNullOrWhiteSpace(request.OwnedLabel) ? "Owned" : request.OwnedLabel;
         for (var i = 0; i < grid.Cards.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -40,14 +40,15 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
             canvas.Translate(card.X, card.Y);
             if (owned)
             {
-                using var outline = new SKPaint { Color = Mint, IsAntialias = true };
-                const int radius = ImageBranding.CardRadius + 3;
-                canvas.DrawRoundRect(-3, -3, card.Width + 6, card.Height + 6, radius, radius, outline);
+                canvas.Save();
+                OwnershipFrame.DrawAndClip(canvas, card.Width, card.Height, _display, ownedLabel,
+                    inset: card.Entry.IsSpecial ? 42 : 15);
             }
             using var image = SKImage.FromPixelCopy(
                 new SKImageInfo(card.Width, card.Height + ShopArtwork.Overhang), art[i].Pixels);
             canvas.DrawImage(image, 0, -ShopArtwork.Overhang, ImageUtils.Resize);
-            Details(card, owned, request.OwnedLabel);
+            if (owned) canvas.Restore();
+            Details(card, owned);
             canvas.Restore();
         }
 
@@ -157,7 +158,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         canvas.DrawAlignedText(title, new SKPoint(x, center), font, paint, verticalAlignment: VerticalTextAlignment.Center);
     }
 
-    private void Details(ShopGrid.Card card, bool owned, string? ownedLabel)
+    private void Details(ShopGrid.Card card, bool owned)
     {
         const int x = 15;
         var entry = card.Entry;
@@ -170,11 +171,7 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         first?.Draw(canvas, x, nameY - 9, maxWidth, name.Size);
         last.Draw(canvas, x, bottom - 59, maxWidth, name.Size);
 
-        if (owned)
-        {
-            Owned(card, string.IsNullOrWhiteSpace(ownedLabel) ? "Owned" : ownedLabel);
-        }
-        else
+        if (!owned)
         {
             if (entry.Banner != null)
                 Banner(entry.Banner, x, nameY - 55, maxWidth);
@@ -191,7 +188,9 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         if (entry.IsSpecial)
         {
             using var plus = new SKFont(_bold, 32);
-            canvas.DrawAlignedText("+", new SKPoint(card.Width - x, bottom - 24), plus, paint,
+            if (owned) paint.Color = ImageBranding.Ink;
+            var y = bottom - (owned ? OwnershipFrame.LabelOffset : 24);
+            canvas.DrawAlignedText("+", new SKPoint(card.Width - x, y), plus, paint,
                 SKTextAlign.Right, VerticalTextAlignment.Center);
         }
     }
@@ -239,22 +238,6 @@ internal sealed class ShopCanvas(SKCanvas canvas, SharedAssets assets)
         canvas.DrawText(entry.RegularPrice, oldX, baseline, SKTextAlign.Left, price, paint);
         paint.StrokeWidth = 2;
         canvas.DrawLine(oldX - 2, center + 2, oldX + price.MeasureText(entry.RegularPrice) + 2, center - 2, paint);
-    }
-
-    private void Owned(ShopGrid.Card card, string label)
-    {
-        using var accent = new SKPaint { Color = Mint, IsAntialias = true, StrokeWidth = 3 };
-        var y = card.Height - 25;
-        canvas.DrawCircle(26, y, 11, accent);
-        accent.Color = new SKColor(7, 45, 59);
-        accent.StrokeCap = SKStrokeCap.Round;
-        canvas.DrawLine(21, y, 25, y + 4, accent);
-        canvas.DrawLine(25, y + 4, 31, y - 4, accent);
-        using var text = new SKFont(_bold, 21);
-        accent.Color = Mint;
-        var value = label.ToUpperInvariant();
-        Fit(text, value, card.Width - 86);
-        canvas.DrawAlignedText(value, new SKPoint(44, y), text, accent, verticalAlignment: VerticalTextAlignment.Center);
     }
 
     private void Banner(ShopEntryBanner banner, float x, float y, int width)
