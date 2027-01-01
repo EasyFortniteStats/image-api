@@ -20,6 +20,11 @@ PNG frames have transparent corners. Shop and locker JPEGs keep the gradient to 
 
 ## Locker images
 
+Each `POST /locker` item accepts an optional `marker`. The renderer draws
+`exclusive` as a gold star, `og` as a star with OG lettering, and `unique` as a
+blue diamond. Other values leave the card unchanged. Callers verify ownership
+and supply distinct image IDs when using different style artwork.
+
 Regular `POST /locker` pages of up to 500 items and Discord previews stay strictly
 below 20,000,000 bytes per JPEG. Pages of up to 200 items start at quality 100.
 Larger pages sample the artwork starting at quality 98 through 400 items and

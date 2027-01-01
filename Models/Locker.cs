@@ -17,6 +17,7 @@ public sealed class LockerItem
     public required string Rarity { get; set; }
     public required string RarityColor { get; set; }
     public string? ImageUrl { get; set; }
+    public string? Marker { get; set; }
     public SourceType SourceType { get; set; }
     public required string Source { get; set; }
 }
