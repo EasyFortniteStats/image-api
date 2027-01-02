@@ -974,3 +974,43 @@ def test_shop_refresh_retries_invalid_artwork(
     assert recovered != placeholder
     assert render(api, "/shop/layout", layout) == recovered
     assert requests == ["/retry.png", "/retry.png"]
+
+
+def activity_request(peaks: list[int | None]) -> dict[str, object]:
+    return {
+        "hourlyPeakPlayers": peaks,
+        "dayLabels": ["Dec 26", "27", "28", "29", "30", "31", "Jan 1"],
+        "title": "Hourly peak players",
+        "period": "7 days · UTC",
+    }
+
+
+def test_island_activity_preserves_missing_hours(api: httpx.Client) -> None:
+    peaks: list[int | None] = [100] * 168
+    peaks[48:96] = [None] * 48
+    peaks[120] = 150
+    graph = render(api, "/utils/islandActivity", activity_request(peaks)).convert("RGB")
+    assert graph.size == (1308, 576)
+    assert graph.getpixel((0, 0)) == (32, 35, 45)
+    # The cyan line is present on either side of the gap, never over it.
+    for hour in (24, 72, 110):
+        x = round((44 + 374 * hour / 168) * 3)
+        column = graph.crop((x, 159, x + 1, 475))
+        blue = column.getchannel("B").getextrema()[1]
+        assert isinstance(blue, (int, float)) and (blue > 200) == (hour != 72)
+    x = round((44 + 374 * 120 / 168) * 3)
+    assert graph.getpixel((x, 159)) == (120, 230, 255)
+
+
+@pytest.mark.parametrize("peak", [0, 1, 1_000_000])
+def test_island_activity_single_point(api: httpx.Client, peak: int) -> None:
+    graph = render(
+        api, "/utils/islandActivity", activity_request([None] * 167 + [peak])
+    )
+    assert graph.size == (1308, 576)
+
+
+@pytest.mark.parametrize("peaks", [[None] * 168, [-1] * 168, [0] * 167, [1] * 169])
+def test_invalid_island_activity(api: httpx.Client, peaks: list[int | None]) -> None:
+    response = api.post("/utils/islandActivity", json=activity_request(peaks))
+    assert response.status_code == 400
