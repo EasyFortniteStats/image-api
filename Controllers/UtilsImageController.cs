@@ -31,6 +31,18 @@ public class UtilsImageController(SharedAssets assets, ILogger<UtilsImageControl
         return File(data.AsStream(true), "image/png");
     }
 
+    [HttpPost("islandActivity")]
+    public async Task<IActionResult> GenerateIslandActivity(IslandActivity request)
+    {
+        if (request.HourlyPeakPlayers.Any(value => value < 0) ||
+            request.HourlyPeakPlayers.All(value => value is null) ||
+            request.DayLabels.Any(label => string.IsNullOrWhiteSpace(label) || label.Length > 40))
+            return BadRequest("Provide seven day labels and non-negative hourly peaks or null for missing hours.");
+
+        var data = await IslandActivityRenderer.Render(request, assets);
+        return File(data.AsStream(true), "image/png");
+    }
+
     [HttpPost("drop")]
     public async Task<IActionResult> GenerateDropImage(Drop drop)
     {
